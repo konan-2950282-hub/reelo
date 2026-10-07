@@ -22,6 +22,17 @@ PRD source : https://claude.ai/artifact/U1Dpa9UjuhPwvRbBcHfBBY
 - Points de recharge : fenêtre « plus de crédits » au moment de générer (recharger ou passer à l'offre supérieure), bouton sur le tableau de bord, onglet Crédits et offre.
 - Marge recharge : ≈ 80 % (vidéo classique, 1 crédit) ; ≈ 72 % (vidéo produit, 2 crédits).
 
+## Implémentation des crédits (étape 3, livrée)
+
+- Tables : `Subscription` (offre + période de 30 j), `CreditBalance` (3 compteurs : offre, reportés, rechargés), `CreditTransaction` (historique, ajout seulement).
+- Code : règles pures dans `frontend/src/lib/server/credits/rules.ts`, service dans `credits/service.ts` (transaction Serializable + verrou par utilisateur, attente 15 s, 4 essais en cas de conflit).
+- Ordre de dépense : reportés → offre → rechargés. Remboursement idempotent vers le compteur d'origine.
+- Sans offre active : les crédits rechargés restent utilisables avec les **règles du Mini**.
+- Report Pro : seulement au renouvellement Pro → Pro pendant que l'offre est active, **12 max**, valables jusqu'à la fin de la nouvelle période. Un renouvellement anticipé Mini/Créateur fait perdre les crédits d'offre restants.
+- Expirations appliquées à la lecture et avant chaque dépense (pas de tâche planifiée nécessaire).
+- Routes : `GET /api/credits` ; `GET|POST /api/admin/users/[id]/credits` (ajout de crédits ou d'offre, raison obligatoire, journal d'audit).
+- Vérification réelle : `frontend/scripts/verify-credits.ts` (10 dépenses simultanées → jamais de double dépense).
+
 ## Grille
 
 | | Mini | Créateur (mis en avant) | Pro |

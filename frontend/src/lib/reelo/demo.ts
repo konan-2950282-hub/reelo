@@ -2,7 +2,6 @@
 // don't exist yet. Every page reads from here so swapping to real endpoints
 // later is a single-file change per resource.
 import type { ThumbStatus } from '@/components/reelo/Thumb';
-import type { PlanId } from './offers';
 
 export interface DemoVideo {
   id: string;
@@ -14,17 +13,6 @@ export interface DemoVideo {
   dur: string;
   createdAt: string;
 }
-
-export const DEMO_ACCOUNT = {
-  planId: 'createur' as PlanId,
-  credits: 4,
-  creditsTotal: 6,
-  rechargeCredits: 0,
-  renewsOn: '7 nov.',
-  subtitlesUsed: 7,
-  subtitlesQuota: 10,
-  doubleActive: true,
-};
 
 export const DEMO_VIDEOS: DemoVideo[] = [
   {

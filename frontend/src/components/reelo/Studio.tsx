@@ -2,30 +2,29 @@
 
 // Page 4 — Studio : créer une vidéo (design 4.1 → 4.9).
 // Generation is simulated until the video pipeline ships. Preview states:
-//   ?offre=mini      → locked models (4.1)
-//   ?etat=epuise     → "Plus de crédits" sheet on Générer (4.8)
-//   ?etat=echec      → failed generation (4.9)
+// Plan limits (models, max duration) and the credit count are real
+// (GET /api/credits); the generation itself is still simulated and does not
+// spend credits yet. Preview the failure screen with ?etat=echec (4.9).
 import { useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useToast } from '@/contexts/ToastContext';
 import { Steps } from './Steps';
 import { Thumb } from './Thumb';
 import { FlowFooter, FlowFrame, Lock, Segmented, Sheet, btnGhost, btnPrimary, h1Flow } from './ui';
-import { DEMO_ACCOUNT } from '@/lib/reelo/demo';
-import { RECHARGE_PRICE_FCFA, fcfa, type PlanId } from '@/lib/reelo/offers';
+import { RECHARGE_PRICE_FCFA, fcfa, type VideoModel } from '@/lib/reelo/offers';
+import { useCredits } from '@/lib/reelo/useCredits';
 
 type Stage = 'model' | 'text' | 'preview' | 'generating' | 'ready' | 'failed';
 type TextMode = 'write' | 'ai' | 'audio';
 
-const MODELS = [
-  { name: 'Pub produit', tone: 1, mini: true },
-  { name: 'Astuce', tone: 3, mini: true },
-  { name: 'Annonce', tone: 4, mini: false },
-  { name: 'Présentation', tone: 2, mini: false },
-  { name: 'Témoignage', tone: 5, mini: false },
+const MODELS: { id: VideoModel; name: string; tone: number }[] = [
+  { id: 'pub', name: 'Pub produit', tone: 1 },
+  { id: 'astuce', name: 'Astuce', tone: 3 },
+  { id: 'annonce', name: 'Annonce', tone: 4 },
+  { id: 'presentation', name: 'Présentation', tone: 2 },
+  { id: 'temoignage', name: 'Témoignage', tone: 5 },
 ];
 
-const MAX_SECONDS: Record<PlanId, number> = { mini: 30, createur: 60, pro: 90 };
 const MUSIC = ['Afro chill', 'Coupé-décalé', 'Calme', 'Sans musique'];
 
 // Demo scripts until the Claude-backed /api/scripts route exists.
@@ -64,11 +63,10 @@ export function Studio() {
   const router = useRouter();
   const params = useSearchParams();
   const { toast } = useToast();
-  const planId = (params.get('offre') as PlanId | null) ?? DEMO_ACCOUNT.planId;
-  const outOfCredits = params.get('etat') === 'epuise';
+  const { summary, total: credits } = useCredits();
   const willFail = params.get('etat') === 'echec';
-  const credits = outOfCredits ? 0 : DEMO_ACCOUNT.credits;
-  const maxS = MAX_SECONDS[planId] ?? 30;
+  const allowed: readonly VideoModel[] = summary?.rules.models ?? ['pub', 'astuce'];
+  const maxS = summary?.rules.maxSeconds ?? 30;
 
   const [stage, setStage] = useState<Stage>('model');
   const [model, setModel] = useState(0);
@@ -85,7 +83,7 @@ export function Studio() {
   const recorder = useRef<MediaRecorder | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const isMini = planId === 'mini';
+  const limitedModels = allowed.length < MODELS.length;
   const chosen = MODELS[model] ?? MODELS[0]!;
   const aiScript = aiIdx === null ? '' : (AI_SCRIPTS[aiIdx % AI_SCRIPTS.length] ?? '');
   const scriptText = mode === 'ai' ? aiScript : text;
@@ -277,7 +275,7 @@ export function Studio() {
             <h1 className={h1Flow}>Quel type de vidéo ?</h1>
             <div className="grid grid-cols-3 gap-2.5">
               {MODELS.map((m, i) => {
-                const locked = isMini && !m.mini;
+                const locked = !allowed.includes(m.id);
                 return (
                   <button
                     key={m.name}
@@ -305,7 +303,7 @@ export function Studio() {
                 );
               })}
             </div>
-            {isMini && (
+            {limitedModels && (
               <div className="bg-ink text-cream-2 flex items-center gap-3 rounded-2xl px-4 py-3.5">
                 <span className="flex-1 text-sm leading-[1.35]">
                   Débloque les 5 modèles avec l’offre Créateur.

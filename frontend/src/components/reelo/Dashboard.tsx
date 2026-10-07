@@ -1,14 +1,15 @@
 'use client';
 
 // Page 3 — Tableau de bord (design: 3.1 mobile, 3.2 crédits épuisés,
-// 3.3 chargement, 3.4 ordinateur). Preview the empty state with ?etat=epuise.
+// 3.3 chargement, 3.4 ordinateur). Credits come from GET /api/credits;
+// videos and notifications are still demo data until generation ships.
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
 import { Logo } from './Logo';
 import { Thumb } from './Thumb';
-import { DEMO_ACCOUNT, DEMO_NOTIFS, DEMO_VIDEOS, firstNameFromEmail } from '@/lib/reelo/demo';
-import { PLANS, RECHARGE_PRICE_FCFA, fcfa } from '@/lib/reelo/offers';
+import { DEMO_NOTIFS, DEMO_VIDEOS, firstNameFromEmail } from '@/lib/reelo/demo';
+import { PLANS, RECHARGE_PRICE_FCFA, fcfa, type Plan } from '@/lib/reelo/offers';
+import { daysLeft, frDate, useCredits, type CreditSummary } from '@/lib/reelo/useCredits';
 
 function Avatar() {
   return (
@@ -34,8 +35,15 @@ function Bell() {
   );
 }
 
-function CreditsCard({ big = false }: { big?: boolean }) {
-  const plan = PLANS.find((p) => p.id === DEMO_ACCOUNT.planId);
+function CreditsCard({
+  big = false,
+  summary,
+  plan,
+}: {
+  big?: boolean;
+  summary: CreditSummary;
+  plan: Plan | null;
+}) {
   return (
     <div
       className={`bg-ink text-cream-2 flex items-end justify-between rounded-3xl ${big ? 'p-6' : 'p-5'}`}
@@ -46,14 +54,18 @@ function CreditsCard({ big = false }: { big?: boolean }) {
           <span
             className={`font-display leading-[.9] font-extrabold tracking-[-0.04em] ${big ? 'text-[72px]' : 'text-[64px]'}`}
           >
-            {DEMO_ACCOUNT.credits}
+            {summary.credits.total}
           </span>
-          <span className={`text-cream-2/60 font-bold ${big ? 'text-xl' : 'text-lg'}`}>
-            / {DEMO_ACCOUNT.creditsTotal}
-          </span>
+          {plan && (
+            <span className={`text-cream-2/60 font-bold ${big ? 'text-xl' : 'text-lg'}`}>
+              / {plan.credits}
+            </span>
+          )}
         </div>
         <div className={`text-cream-2/70 ${big ? 'text-sm' : 'text-[13px]'}`}>
-          {plan?.name} · renouvelle le {DEMO_ACCOUNT.renewsOn}
+          {plan && summary.plan
+            ? `${plan.name} · renouvelle le ${frDate(summary.plan.periodEnd)}`
+            : 'Crédits rechargés · sans offre'}
         </div>
       </div>
       <Link
@@ -66,7 +78,8 @@ function CreditsCard({ big = false }: { big?: boolean }) {
   );
 }
 
-function ShortcutCards({ big = false }: { big?: boolean }) {
+function ShortcutCards({ big = false, summary }: { big?: boolean; summary: CreditSummary }) {
+  const quota = summary.rules.subtitlesPerMonth;
   const card = `flex flex-col rounded-[20px] bg-white ${big ? 'gap-2.5 rounded-3xl p-6' : 'gap-2 p-4'}`;
   return (
     <>
@@ -82,15 +95,17 @@ function ShortcutCards({ big = false }: { big?: boolean }) {
         </span>
         <span className={`font-bold ${big ? 'text-lg' : 'text-[15px]'}`}>Sous-titres auto</span>
         <span className={`text-muted ${big ? 'text-sm' : 'text-[13px]'}`}>
-          {DEMO_ACCOUNT.subtitlesUsed} / {DEMO_ACCOUNT.subtitlesQuota} ce mois-ci
+          {quota === 0
+            ? 'Dès l’offre Créateur'
+            : quota === null
+              ? 'Illimités'
+              : `${quota} par mois`}
         </span>
       </Link>
       <Link href="/compte?onglet=double" className={card}>
         <span className={`bg-brand rounded-full ${big ? 'h-6 w-6' : 'h-[22px] w-[22px]'}`} />
         <span className={`font-bold ${big ? 'text-lg' : 'text-[15px]'}`}>Mon double</span>
-        <span className={`text-ready font-semibold ${big ? 'text-sm' : 'text-[13px]'}`}>
-          {DEMO_ACCOUNT.doubleActive ? 'Actif' : 'À créer'}
-        </span>
+        <span className={`text-ready font-semibold ${big ? 'text-sm' : 'text-[13px]'}`}>Actif</span>
       </Link>
     </>
   );
@@ -113,16 +128,53 @@ function NewVideoButton({ disabled = false }: { disabled?: boolean }) {
   );
 }
 
-function EmptyCredits() {
-  const plan = PLANS.find((p) => p.id === DEMO_ACCOUNT.planId);
-  const next = PLANS[PLANS.findIndex((p) => p.id === DEMO_ACCOUNT.planId) + 1];
+function NoPlan() {
+  return (
+    <div className="flex flex-col gap-3.5 rounded-3xl bg-white px-5 py-6 shadow-[inset_0_0_0_2px_#FF5A1F]">
+      <div className="font-display text-2xl leading-[1.1] font-extrabold tracking-[-0.02em]">
+        Choisis ton offre pour créer tes vidéos
+      </div>
+      <div className="text-ink-soft text-[15px] leading-[1.4]">
+        Dès {fcfa(PLANS[0]?.priceFcfa ?? 5500)} FCFA / mois. Paiement Wave, Orange Money ou MTN.
+      </div>
+      <Link
+        href="/double"
+        className="bg-brand flex h-14 items-center justify-center rounded-full text-[17px] font-bold text-white"
+      >
+        Voir les offres
+      </Link>
+    </div>
+  );
+}
+
+function ExpiryBanner({ summary }: { summary: CreditSummary }) {
+  if (!summary.plan) return null;
+  const left = daysLeft(summary.plan.periodEnd);
+  if (left > 3) return null;
+  return (
+    <div className="flex items-center gap-3 rounded-2xl bg-[#FFF0C7] px-4 py-3.5">
+      <span className="h-2.5 w-2.5 flex-none rounded-full bg-[#E59A00]" />
+      <span className="flex-1 text-sm font-semibold">
+        {left <= 0
+          ? 'Ton offre expire aujourd’hui.'
+          : `Ton offre expire dans ${left} jour${left > 1 ? 's' : ''}.`}
+      </span>
+      <Link href="/compte?onglet=credits" className="text-sm font-extrabold">
+        Renouveler
+      </Link>
+    </div>
+  );
+}
+
+function EmptyCredits({ plan }: { plan: Plan }) {
+  const next = PLANS[PLANS.findIndex((p) => p.id === plan.id) + 1];
   return (
     <div className="flex flex-col gap-3.5 rounded-3xl bg-white px-5 py-6 shadow-[inset_0_0_0_2px_#FF5A1F]">
       <div className="flex items-baseline gap-1.5">
         <span className="font-display text-brand text-[64px] leading-[.9] font-extrabold tracking-[-0.04em]">
           0
         </span>
-        <span className="text-muted-2 text-lg font-bold">/ {plan?.credits} crédits</span>
+        <span className="text-muted-2 text-lg font-bold">/ {plan.credits} crédits</span>
       </div>
       <div className="font-display text-2xl leading-[1.1] font-extrabold tracking-[-0.02em]">
         Tu as utilisé toutes tes vidéos du mois
@@ -172,11 +224,12 @@ function Skeleton() {
 
 export function Dashboard() {
   const { user, loading } = useAuth();
-  const params = useSearchParams();
-  const exhausted = params.get('etat') === 'epuise';
+  const { summary, plan, total } = useCredits();
 
-  if (loading || !user) return <Skeleton />;
+  if (loading || !user || !summary) return <Skeleton />;
   const name = firstNameFromEmail(user.email);
+  const exhausted = total === 0;
+  const blocker = plan ? <EmptyCredits plan={plan} /> : <NoPlan />;
 
   return (
     <>
@@ -192,14 +245,8 @@ export function Dashboard() {
 
         {exhausted ? (
           <>
-            <div className="flex items-center gap-3 rounded-2xl bg-[#FFF0C7] px-4 py-3.5">
-              <span className="h-2.5 w-2.5 flex-none rounded-full bg-[#E59A00]" />
-              <span className="flex-1 text-sm font-semibold">Ton offre expire dans 3 jours.</span>
-              <Link href="/compte?onglet=credits" className="text-sm font-extrabold">
-                Renouveler
-              </Link>
-            </div>
-            <EmptyCredits />
+            <ExpiryBanner summary={summary} />
+            {blocker}
             <NewVideoButton disabled />
           </>
         ) : (
@@ -207,7 +254,8 @@ export function Dashboard() {
             <h1 className="font-display text-[28px] font-extrabold tracking-[-0.02em]">
               Salut {name}
             </h1>
-            <CreditsCard />
+            <ExpiryBanner summary={summary} />
+            <CreditsCard summary={summary} plan={plan} />
             <NewVideoButton />
             <div className="flex flex-col gap-2">
               {DEMO_NOTIFS.slice(0, 2).map((n) => (
@@ -242,7 +290,7 @@ export function Dashboard() {
               ))}
             </div>
             <div className="grid grid-cols-2 gap-2.5">
-              <ShortcutCards />
+              <ShortcutCards summary={summary} />
             </div>
           </>
         )}
@@ -266,25 +314,20 @@ export function Dashboard() {
           </div>
           {exhausted ? (
             <div className="grid grid-cols-[1.4fr_1fr] gap-4">
-              <EmptyCredits />
+              {blocker}
               <div className="flex flex-col gap-4">
-                <div className="flex items-center gap-3 rounded-2xl bg-[#FFF0C7] px-4 py-3.5">
-                  <span className="h-2.5 w-2.5 flex-none rounded-full bg-[#E59A00]" />
-                  <span className="flex-1 text-sm font-semibold">
-                    Ton offre expire dans 3 jours.
-                  </span>
-                  <Link href="/compte?onglet=credits" className="text-sm font-extrabold">
-                    Renouveler
-                  </Link>
-                </div>
+                <ExpiryBanner summary={summary} />
                 <NewVideoButton disabled />
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-[1.4fr_1fr_1fr] gap-4">
-              <CreditsCard big />
-              <ShortcutCards big />
-            </div>
+            <>
+              <ExpiryBanner summary={summary} />
+              <div className="grid grid-cols-[1.4fr_1fr_1fr] gap-4">
+                <CreditsCard big summary={summary} plan={plan} />
+                <ShortcutCards big summary={summary} />
+              </div>
+            </>
           )}
           <div className="flex items-baseline justify-between">
             <h2 className="text-xl font-extrabold">Dernières vidéos</h2>

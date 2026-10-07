@@ -13,7 +13,8 @@ import { Thumb } from './Thumb';
 import { RechargeChoices } from './Studio';
 import { frMessage } from './AuthSheet';
 import { Sheet, btnOutline, btnPrimary } from './ui';
-import { DEMO_ACCOUNT, firstNameFromEmail } from '@/lib/reelo/demo';
+import { firstNameFromEmail } from '@/lib/reelo/demo';
+import { frDate, useCredits, type CreditSummary } from '@/lib/reelo/useCredits';
 import { PLANS, fcfa, type PlanId } from '@/lib/reelo/offers';
 
 type Tab = 'double' | 'marque' | 'credits' | 'parametres';
@@ -65,7 +66,7 @@ function DoubleTab({ name }: { name: string }) {
   const router = useRouter();
   const { toast } = useToast();
   const [confirm, setConfirm] = useState(false);
-  const [active, setActive] = useState(DEMO_ACCOUNT.doubleActive);
+  const [active, setActive] = useState(true);
 
   if (!active)
     return (
@@ -170,12 +171,12 @@ function DoubleTab({ name }: { name: string }) {
   );
 }
 
-function BrandTab({ planId }: { planId: PlanId }) {
+function BrandTab({ summary }: { summary: CreditSummary }) {
   const [logo, setLogo] = useState<{ name: string; url: string } | null>(null);
   const [colors, setColors] = useState(['#7A1F4B', '#F4C542', '#1F6F5C']);
   const [brandName, setBrandName] = useState('AMI WAX');
   const fileRef = useRef<HTMLInputElement>(null);
-  if (planId === 'mini') return <Locked />;
+  if (!summary.rules.branding) return <Locked />;
 
   return (
     <>
@@ -264,27 +265,47 @@ function BrandTab({ planId }: { planId: PlanId }) {
   );
 }
 
-function CreditsTab({ planId }: { planId: PlanId }) {
+function CreditsTab({ summary }: { summary: CreditSummary }) {
   const { toast } = useToast();
   const [recharge, setRecharge] = useState(false);
   const [change, setChange] = useState(false);
-  const plan = PLANS.find((p) => p.id === planId) ?? PLANS[1]!;
+  const planId: PlanId | null = summary.plan?.id ?? null;
+  const plan = planId ? (PLANS.find((p) => p.id === planId) ?? null) : null;
+  const c = summary.credits;
   return (
     <>
       <div className="bg-ink text-cream-2 flex flex-col gap-3 rounded-3xl p-5">
         <div className="flex items-center justify-between">
-          <span className="text-lg font-extrabold">{plan.name}</span>
-          <span className="text-cream-2/70 text-sm">{fcfa(plan.priceFcfa)} FCFA / mois</span>
+          <span className="text-lg font-extrabold">{plan ? plan.name : 'Aucune offre active'}</span>
+          {plan && (
+            <span className="text-cream-2/70 text-sm">{fcfa(plan.priceFcfa)} FCFA / mois</span>
+          )}
         </div>
         <div className="flex items-baseline gap-1.5">
-          <span className="font-display text-[52px] leading-[.9] font-extrabold">
-            {DEMO_ACCOUNT.credits}
+          <span className="font-display text-[52px] leading-[.9] font-extrabold">{c.total}</span>
+          <span className="text-cream-2/60 font-bold">
+            {plan ? `/ ${plan.credits} crédits` : `crédit${c.total > 1 ? 's' : ''}`}
           </span>
-          <span className="text-cream-2/60 font-bold">/ {plan.credits} crédits</span>
         </div>
-        <div className="text-cream-2/70 text-[13px]">
-          Renouvellement le 7 nov. 2026 ·{' '}
-          {plan.id === 'pro' ? 'crédits reportés' : 'crédits non reportés'}
+        <div className="text-cream-2/70 text-[13px] leading-[1.45]">
+          {plan && summary.plan
+            ? `Renouvellement le ${frDate(summary.plan.periodEnd, true)} · ${
+                plan.id === 'pro' ? 'crédits reportés (max 12)' : 'crédits non reportés'
+              }`
+            : 'Tes crédits rechargés restent utilisables, avec les règles du Mini.'}
+          {(c.carry > 0 || c.recharge > 0) && (
+            <>
+              <br />
+              {[
+                c.plan > 0 && `${c.plan} de l’offre`,
+                c.carry > 0 && `${c.carry} reporté${c.carry > 1 ? 's' : ''}`,
+                c.recharge > 0 &&
+                  `${c.recharge} rechargé${c.recharge > 1 ? 's' : ''} (sans limite)`,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </>
+          )}
         </div>
         <div className="grid grid-cols-2 gap-2">
           <button
@@ -299,7 +320,7 @@ function CreditsTab({ planId }: { planId: PlanId }) {
             onClick={() => toast('Le paiement mobile money arrive bientôt.', 'info')}
             className="flex h-[46px] items-center justify-center rounded-full text-[15px] font-bold shadow-[inset_0_0_0_1.5px_rgba(255,244,234,.5)]"
           >
-            Renouveler
+            {plan ? 'Renouveler' : 'Choisir une offre'}
           </button>
         </div>
       </div>
@@ -499,7 +520,7 @@ export function Account() {
   const { user } = useAuth();
   const raw = params.get('onglet');
   const tab: Tab = TABS.some((t) => t.k === raw) ? (raw as Tab) : 'double';
-  const planId = (params.get('offre') as PlanId | null) ?? DEMO_ACCOUNT.planId;
+  const { summary } = useCredits();
   const name = user ? firstNameFromEmail(user.email) : '';
 
   return (
@@ -525,8 +546,8 @@ export function Account() {
       </div>
       <div className="flex flex-1 flex-col gap-3.5 px-5 pb-5">
         {tab === 'double' && <DoubleTab name={name} />}
-        {tab === 'marque' && <BrandTab planId={planId} />}
-        {tab === 'credits' && <CreditsTab planId={planId} />}
+        {tab === 'marque' && summary && <BrandTab summary={summary} />}
+        {tab === 'credits' && summary && <CreditsTab summary={summary} />}
         {tab === 'parametres' && <SettingsTab />}
       </div>
     </div>

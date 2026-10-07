@@ -1,6 +1,6 @@
 // Single source of truth for Reelo's offers (see
-// docs/superpowers/specs/2026-10-07-reelo-offres-design.md). UI copy only —
-// server-side enforcement will read the same ids once credits ship.
+// docs/superpowers/specs/2026-10-07-reelo-offres-design.md). Imported by both
+// the UI and the server (credits/limits enforcement) — keep it dependency-free.
 
 export type PlanId = 'mini' | 'createur' | 'pro';
 
@@ -57,6 +57,82 @@ export const PLANS: Plan[] = [
 ];
 
 export const RECHARGE_PRICE_FCFA = 2000;
+
+export const PLAN_IDS: readonly PlanId[] = ['mini', 'createur', 'pro'];
+export function isPlanId(v: unknown): v is PlanId {
+  return typeof v === 'string' && (PLAN_IDS as readonly string[]).includes(v);
+}
+
+/** A pass lasts 30 days; mobile money can't auto-debit, so the user re-pays. */
+export const PERIOD_DAYS = 30;
+
+export type VideoModel = 'pub' | 'astuce' | 'annonce' | 'presentation' | 'temoignage';
+
+export interface PlanRules {
+  maxSeconds: number;
+  models: readonly VideoModel[];
+  /** null = unlimited for the user; enforced server-side with a hidden cap. */
+  subtitlesPerMonth: number | null;
+  branding: boolean;
+  reeloWatermark: boolean;
+  freeCorrectionsPerVideo: number;
+  /** Max unused pass credits carried into the next pass on renewal (0 = none). */
+  carryOverMax: number;
+  priority: boolean;
+}
+
+const ALL_MODELS: readonly VideoModel[] = [
+  'pub',
+  'astuce',
+  'annonce',
+  'presentation',
+  'temoignage',
+];
+
+export const PLAN_RULES: Record<PlanId, PlanRules> = {
+  mini: {
+    maxSeconds: 30,
+    models: ['pub', 'astuce'],
+    subtitlesPerMonth: 0,
+    branding: false,
+    reeloWatermark: true,
+    freeCorrectionsPerVideo: 0,
+    carryOverMax: 0,
+    priority: false,
+  },
+  createur: {
+    maxSeconds: 60,
+    models: ALL_MODELS,
+    subtitlesPerMonth: 10,
+    branding: true,
+    reeloWatermark: false,
+    freeCorrectionsPerVideo: 1,
+    carryOverMax: 0,
+    priority: false,
+  },
+  pro: {
+    maxSeconds: 90,
+    models: ALL_MODELS,
+    subtitlesPerMonth: null,
+    branding: true,
+    reeloWatermark: false,
+    freeCorrectionsPerVideo: 1,
+    carryOverMax: 12,
+    priority: true,
+  },
+};
+
+/** Hidden fair-use cap behind Pro's "illimité" sous-titres. */
+export const SUBTITLES_FAIR_USE_CAP = 100;
+
+/** Credit cost of one generation. */
+export const VIDEO_COST = { classic: 1, product: 2 } as const;
+
+export function planById(id: PlanId): Plan {
+  const p = PLANS.find((x) => x.id === id);
+  if (!p) throw new Error(`unknown plan ${id}`);
+  return p;
+}
 
 export const COMPARISON_ROWS: [label: string, mini: string, createur: string, pro: string][] = [
   ['Vidéos avec ton double', '3', '6', '12'],

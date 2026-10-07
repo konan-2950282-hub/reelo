@@ -1,8 +1,8 @@
 'use client';
 
 // Page 8 — Admin (design 8.1 stats, 8.2 clients, 8.3 vidéos, 8.4 paiements).
-// Access is gated by the real /api/admin/me probe; figures are demo data
-// until the credits/videos/payments tables exist.
+// Access is gated by the real /api/admin/me probe. Clients + credits are
+// real; stats, videos and payments are demo data until those features ship.
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -10,6 +10,8 @@ import { api } from '@/lib/api';
 import { useToast } from '@/contexts/ToastContext';
 import { Logo } from './Logo';
 import { Thumb } from './Thumb';
+import { PLANS, type PlanId } from '@/lib/reelo/offers';
+import { frDate, type CreditSummary } from '@/lib/reelo/useCredits';
 
 type Tab = 'stats' | 'clients' | 'videos' | 'paiements';
 const NAV: { k: Tab; l: string }[] = [
@@ -29,18 +31,6 @@ const PS = {
   ko: ['Échoué', '#FDE8E6', '#C42A1F'],
   wait: ['En attente', '#FFF0C7', '#8A5A00'],
 } as const;
-
-const CLIENTS: [string, string, string, string, number, keyof typeof ST][] = [
-  ['Aminata Koné', 'aminata.k@gmail.com', 'Créateur', '4 / 6', 14, 'ok'],
-  ['Moussa Diop', 'moussa.diop@yahoo.fr', 'Pro', '9 / 12', 38, 'ok'],
-  ['Fatou Sow', 'fatousow@gmail.com', 'Mini', '0 / 3', 6, 'ok'],
-  ['Koffi Yao', 'koffi.y@gmail.com', 'Créateur', '2 / 6', 21, 'ok'],
-  ['Awa Ndiaye', 'awa.nd@gmail.com', 'Mini', '3 / 3', 3, 'exp'],
-  ['Ibrahim Traoré', 'ib.traore@gmail.com', 'Pro', '12 / 12', 52, 'ok'],
-  ['Mariam Bamba', 'mariamb@gmail.com', 'Créateur', '6 / 6', 9, 'sus'],
-  ['Cheikh Fall', 'cheikh.f@gmail.com', 'Mini', '1 / 3', 4, 'ok'],
-  ['Adjoua Kouassi', 'adjoua.k@gmail.com', 'Créateur', '5 / 6', 11, 'ok'],
-];
 
 const REV = [38, 44, 41, 52, 58, 55, 63, 70, 66, 78, 84, 92];
 const COST = [14, 16, 15, 19, 21, 20, 22, 25, 24, 27, 29, 31];
@@ -224,110 +214,270 @@ function Stats() {
   );
 }
 
+interface AdminUser {
+  id: string;
+  email: string;
+  name: string | null;
+  role: string;
+  status: string;
+  createdAt: string;
+}
+
+interface LedgerRow {
+  id: string;
+  delta: number;
+  bucket: string;
+  reason: string;
+  note: string | null;
+  createdAt: string;
+}
+
+const REASON_FR: Record<string, string> = {
+  PLAN_GRANT: 'Offre',
+  CARRYOVER: 'Report',
+  RECHARGE: 'Recharge',
+  SPEND: 'Vidéo',
+  REFUND: 'Crédit rendu',
+  EXPIRE: 'Expiré',
+  ADMIN_ADJUST: 'Ajout admin',
+};
+
+const fieldCls =
+  'h-12 w-full rounded-[14px] bg-white px-4 text-[15px] shadow-[inset_0_0_0_1.5px_#E5DCD2] outline-none';
+
 function Clients() {
   const { toast } = useToast();
   const [q, setQ] = useState('');
-  const [sel, setSel] = useState(0);
-  const list = CLIENTS.map((c, i) => ({ c, i })).filter(({ c }) =>
-    `${c[0]} ${c[1]}`.toLowerCase().includes(q.toLowerCase()),
+  const [users, setUsers] = useState<AdminUser[] | null>(null);
+  const [selId, setSelId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<{ summary: CreditSummary; ledger: LedgerRow[] } | null>(
+    null,
   );
-  const c = CLIENTS[sel] ?? CLIENTS[0]!;
+  const [busy, setBusy] = useState(false);
+  const [credits, setCredits] = useState('1');
+  const [planId, setPlanId] = useState<PlanId>('createur');
+  const [reason, setReason] = useState('');
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      api<{ items: AdminUser[] }>(`/api/admin/users?limit=50&q=${encodeURIComponent(q)}`)
+        .then((r) => {
+          setUsers(r.items);
+          setSelId((cur) => cur ?? r.items[0]?.id ?? null);
+        })
+        .catch(() => setUsers([]));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  useEffect(() => {
+    if (!selId) return;
+    setDetail(null);
+    api<{ summary: CreditSummary; ledger: LedgerRow[] }>(`/api/admin/users/${selId}/credits`)
+      .then(setDetail)
+      .catch(() => toast('Impossible de charger ce client.', 'error'));
+  }, [selId, toast]);
+
+  const sel = users?.find((u) => u.id === selId) ?? null;
+
+  async function adjust(body: Record<string, unknown>, ok: string) {
+    if (!selId) return;
+    if (!reason.trim()) {
+      toast('Indique une raison (elle est enregistrée dans le journal).', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      await api(`/api/admin/users/${selId}/credits`, {
+        method: 'POST',
+        body: { ...body, reason: reason.trim() },
+      });
+      const d = await api<{ summary: CreditSummary; ledger: LedgerRow[] }>(
+        `/api/admin/users/${selId}/credits`,
+      );
+      setDetail(d);
+      setReason('');
+      toast(ok);
+    } catch {
+      toast('Action refusée. Vérifie les valeurs.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const s = detail?.summary;
   return (
-    <div className="grid gap-6 2xl:grid-cols-[1fr_400px]">
+    <div className="grid gap-6 2xl:grid-cols-[1fr_420px]">
       <div className="flex min-w-0 flex-col gap-5">
         <h1 className={h1}>
-          Clients <span className="text-muted-2 text-2xl">412</span>
+          Clients <span className="text-muted-2 text-2xl">{users?.length ?? ''}</span>
         </h1>
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Rechercher un nom, un e-mail, un numéro…"
-          className="h-12 rounded-[14px] bg-white px-4 text-[15px] shadow-[inset_0_0_0_1.5px_#E5DCD2] outline-none"
+          placeholder="Rechercher un nom ou un e-mail…"
+          className={fieldCls}
         />
         <div className="overflow-x-auto rounded-[18px] bg-white">
-          <div className="min-w-[640px]">
-            <div className={`grid grid-cols-[2fr_1fr_1fr_1fr_1fr] px-[18px] py-3 ${th}`}>
+          <div className="min-w-[560px]">
+            <div className={`grid grid-cols-[2.2fr_1fr_1fr_1fr] px-[18px] py-3 ${th}`}>
               <div>Client</div>
-              <div>Offre</div>
-              <div>Crédits</div>
-              <div>Vidéos</div>
+              <div>Rôle</div>
+              <div>Inscrit le</div>
               <div>Statut</div>
             </div>
-            {list.map(({ c: r, i }) => (
+            {users === null && <div className="text-muted px-[18px] py-6 text-sm">Chargement…</div>}
+            {users?.length === 0 && (
+              <div className="text-muted px-[18px] py-6 text-sm">Aucun client trouvé.</div>
+            )}
+            {users?.map((u) => (
               <button
-                key={r[1]}
+                key={u.id}
                 type="button"
-                onClick={() => setSel(i)}
-                className={`border-sand grid w-full grid-cols-[2fr_1fr_1fr_1fr_1fr] items-center border-t px-[18px] py-3 text-left text-sm ${
-                  sel === i ? 'bg-cream-2' : ''
+                onClick={() => setSelId(u.id)}
+                className={`border-sand grid w-full grid-cols-[2.2fr_1fr_1fr_1fr] items-center border-t px-[18px] py-3 text-left text-sm ${
+                  selId === u.id ? 'bg-cream-2' : ''
                 }`}
               >
-                <span className="flex flex-col gap-px">
-                  <span className="font-bold">{r[0]}</span>
-                  <span className="text-muted-2 text-xs">{r[1]}</span>
+                <span className="flex min-w-0 flex-col gap-px">
+                  <span className="truncate font-bold">{u.name ?? u.email.split('@')[0]}</span>
+                  <span className="text-muted-2 truncate text-xs">{u.email}</span>
                 </span>
-                <span className="font-semibold">{r[2]}</span>
-                <span>{r[3]}</span>
-                <span>{r[4]}</span>
+                <span className="font-semibold">{u.role}</span>
+                <span>{frDate(u.createdAt, true)}</span>
                 <span>
-                  <Pill s={ST[r[5]]} />
+                  <Pill s={u.status === 'SUSPENDED' ? ST.sus : ST.ok} />
                 </span>
               </button>
             ))}
           </div>
         </div>
       </div>
-      <aside className="border-line flex flex-col gap-[18px] rounded-[20px] bg-white p-7 2xl:rounded-none 2xl:border-l">
-        <div className="flex items-center gap-3.5">
-          <div
-            className="h-14 w-14 flex-none rounded-full"
-            style={{
-              background: 'repeating-linear-gradient(135deg,#C88A63 0 6px,#BE7E57 6px 12px)',
-            }}
-          />
-          <div className="flex min-w-0 flex-col gap-0.5">
-            <span className="text-xl font-extrabold">{c[0]}</span>
-            <span className="text-muted truncate text-[13px]">{c[1]}</span>
-          </div>
-        </div>
-        <div className="grid grid-cols-3 gap-2">
-          {[
-            ['Offre', c[2]],
-            ['Crédits', c[3]],
-            ['Vidéos', String(c[4])],
-          ].map(([k, v]) => (
-            <div key={k} className="bg-cream flex flex-col gap-1 rounded-[14px] p-3">
-              <span className="text-muted text-xs">{k}</span>
-              <span className="font-extrabold">{v}</span>
+
+      <aside className="flex flex-col gap-[18px] rounded-[20px] bg-white p-7">
+        {!sel ? (
+          <p className="text-muted text-sm">Choisis un client.</p>
+        ) : (
+          <>
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <span className="truncate text-xl font-extrabold">
+                {sel.name ?? sel.email.split('@')[0]}
+              </span>
+              <span className="text-muted truncate text-[13px]">{sel.email}</span>
             </div>
-          ))}
-        </div>
-        <p className="text-muted text-[13px]">
-          Client depuis le 7 sept. 2026 · double vérifié · total payé 19 500 FCFA
-        </p>
-        <span className="text-[15px] font-extrabold">Dernières vidéos</span>
-        <div className="grid grid-cols-4 gap-2">
-          <Thumb size="sm" tone={1} who="" status="ready" />
-          <Thumb size="sm" tone={3} who="" status="processing" />
-          <Thumb size="sm" tone={4} who="" status="failed" />
-          <Thumb size="sm" tone={5} who="" status="ready" />
-        </div>
-        <div className="mt-auto flex flex-col gap-2">
-          <button
-            type="button"
-            onClick={() => toast('Ajout de crédits : bientôt (audité).', 'info')}
-            className="flex h-12 items-center justify-center rounded-full text-[15px] font-bold shadow-[inset_0_0_0_2px_#1A1714]"
-          >
-            Ajouter des crédits
-          </button>
-          <button
-            type="button"
-            onClick={() => toast('Suspension : bientôt (auditée).', 'info')}
-            className="bg-fail-soft flex h-12 items-center justify-center rounded-full text-[15px] font-extrabold text-[#C42A1F]"
-          >
-            Suspendre le compte
-          </button>
-        </div>
+            {!s ? (
+              <p className="text-muted text-sm">Chargement…</p>
+            ) : (
+              <>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    ['Offre', s.plan ? (PLANS.find((p) => p.id === s.plan?.id)?.name ?? '—') : '—'],
+                    ['Crédits', String(s.credits.total)],
+                    ['Fin', s.plan ? frDate(s.plan.periodEnd) : '—'],
+                  ].map(([k, v]) => (
+                    <div key={k} className="bg-cream flex flex-col gap-1 rounded-[14px] p-3">
+                      <span className="text-muted text-xs">{k}</span>
+                      <span className="font-extrabold">{v}</span>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-muted text-[13px]">
+                  Offre {s.credits.plan} · reportés {s.credits.carry} · rechargés{' '}
+                  {s.credits.recharge}
+                </p>
+
+                <label className="flex flex-col gap-1.5">
+                  <span className="text-sm font-bold">Raison (obligatoire, gardée au journal)</span>
+                  <input
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    placeholder="Ex. : test, geste commercial…"
+                    className={fieldCls}
+                  />
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="number"
+                    min={-500}
+                    max={500}
+                    value={credits}
+                    onChange={(e) => setCredits(e.target.value)}
+                    aria-label="Nombre de crédits"
+                    className={`${fieldCls} w-24 flex-none`}
+                  />
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      const n = Number.parseInt(credits, 10);
+                      if (!Number.isInteger(n) || n === 0) {
+                        toast('Entre un nombre de crédits (ex. 3 ou -1).', 'error');
+                        return;
+                      }
+                      void adjust(
+                        { action: 'recharge', credits: n },
+                        n > 0 ? `${n} crédit(s) ajouté(s).` : `${-n} crédit(s) retiré(s).`,
+                      );
+                    }}
+                    className="flex h-12 flex-1 items-center justify-center rounded-full text-[15px] font-bold shadow-[inset_0_0_0_2px_#1A1714] disabled:opacity-40"
+                  >
+                    Ajouter des crédits
+                  </button>
+                </div>
+                <div className="flex gap-2">
+                  <select
+                    value={planId}
+                    onChange={(e) => setPlanId(e.target.value as PlanId)}
+                    aria-label="Offre"
+                    className={`${fieldCls} w-32 flex-none`}
+                  >
+                    {PLANS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void adjust({ action: 'plan', planId }, 'Offre activée pour 30 jours.')
+                    }
+                    className="bg-ink flex h-12 flex-1 items-center justify-center rounded-full text-[15px] font-bold text-white disabled:opacity-40"
+                  >
+                    Donner l’offre (30 j)
+                  </button>
+                </div>
+
+                <span className="text-[15px] font-extrabold">Historique des crédits</span>
+                <div className="flex max-h-[260px] flex-col overflow-y-auto">
+                  {detail.ledger.length === 0 && (
+                    <span className="text-muted text-sm">Aucun mouvement.</span>
+                  )}
+                  {detail.ledger.map((l) => (
+                    <div
+                      key={l.id}
+                      className="border-sand flex items-center justify-between border-t py-2 text-sm"
+                    >
+                      <span className="flex flex-col">
+                        <span className="font-semibold">
+                          {REASON_FR[l.reason] ?? l.reason}
+                          {l.note ? ` · ${l.note}` : ''}
+                        </span>
+                        <span className="text-muted-2 text-xs">{frDate(l.createdAt, true)}</span>
+                      </span>
+                      <span
+                        className={`font-extrabold ${l.delta > 0 ? 'text-ready' : 'text-[#C42A1F]'}`}
+                      >
+                        {l.delta > 0 ? `+${l.delta}` : l.delta}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </>
+        )}
       </aside>
     </div>
   );

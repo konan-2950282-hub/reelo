@@ -2,15 +2,15 @@
 
 // Page 6 — Sous-titres auto (design 6.1 envoi, 6.2 style, 6.3 résultat,
 // 6.4 verrouillé). Transcription is simulated until the backend ships.
-// Preview the locked state with ?offre=mini.
+// Access + quota come from the user's plan rules (GET /api/credits); the
+// monthly usage counter is local until transcription is wired (step 8).
 import { useRef, useState } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
 import { useToast } from '@/contexts/ToastContext';
 import { Thumb } from './Thumb';
 import { btnGhost, btnPrimary } from './ui';
-import { DEMO_ACCOUNT } from '@/lib/reelo/demo';
-import { PLANS, fcfa, type PlanId } from '@/lib/reelo/offers';
+import { useCredits } from '@/lib/reelo/useCredits';
+import { PLANS, fcfa } from '@/lib/reelo/offers';
 
 type Stage = 'upload' | 'style' | 'working' | 'done';
 
@@ -108,18 +108,19 @@ function VideoBox({
 }
 
 export function Subtitles() {
-  const params = useSearchParams();
   const { toast } = useToast();
-  const planId = (params.get('offre') as PlanId | null) ?? DEMO_ACCOUNT.planId;
-  const quota = planId === 'pro' ? null : DEMO_ACCOUNT.subtitlesQuota;
-  const [used, setUsed] = useState(DEMO_ACCOUNT.subtitlesUsed);
+  const { summary } = useCredits();
+  const quota = summary ? summary.rules.subtitlesPerMonth : 0;
+  const [used, setUsed] = useState(0);
   const [stage, setStage] = useState<Stage>('upload');
   const [style, setStyle] = useState(0);
   const [video, setVideo] = useState<{ url: string; dur: string } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const cur = STYLES[style] ?? STYLES[0]!;
 
-  if (planId === 'mini') {
+  if (!summary) return <div className="min-h-[calc(100dvh-100px)]" />;
+
+  if (quota === 0) {
     const createur = PLANS.find((p) => p.id === 'createur');
     return (
       <div className="flex min-h-[calc(100dvh-100px)] flex-col lg:min-h-screen">

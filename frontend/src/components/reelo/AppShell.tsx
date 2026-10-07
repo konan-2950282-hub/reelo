@@ -7,8 +7,7 @@ import { usePathname } from 'next/navigation';
 import { useUser } from '@/contexts/AuthContext';
 import { Logo } from './Logo';
 import { TabBar } from './TabBar';
-import { DEMO_ACCOUNT } from '@/lib/reelo/demo';
-import { PLANS } from '@/lib/reelo/offers';
+import { useCredits } from '@/lib/reelo/useCredits';
 
 const SIDE = [
   { href: '/app', label: 'Accueil' },
@@ -20,8 +19,9 @@ const SIDE = [
 
 function Sidebar() {
   const path = usePathname() ?? '';
-  const plan = PLANS.find((p) => p.id === DEMO_ACCOUNT.planId);
-  const pct = Math.round((DEMO_ACCOUNT.credits / DEMO_ACCOUNT.creditsTotal) * 100);
+  const { plan, total, summary } = useCredits();
+  const allotment = plan?.credits ?? 0;
+  const pct = allotment ? Math.min(100, Math.round((total / allotment) * 100)) : 0;
   return (
     <aside className="border-line sticky top-0 hidden h-screen flex-col gap-7 border-r bg-white px-5 py-7 lg:flex">
       <Link href="/app" aria-label="Accueil">
@@ -47,12 +47,14 @@ function Sidebar() {
         href="/compte?onglet=credits"
         className="bg-cream mt-auto flex flex-col gap-2 rounded-[18px] p-4"
       >
-        <div className="text-muted text-[13px] font-semibold">Offre {plan?.name}</div>
+        <div className="text-muted text-[13px] font-semibold">
+          {plan ? `Offre ${plan.name}` : summary ? 'Aucune offre active' : '…'}
+        </div>
         <div className="bg-line h-2 rounded-full">
           <div className="bg-brand h-full rounded-full" style={{ width: `${pct}%` }} />
         </div>
         <div className="text-[13px] font-bold">
-          {DEMO_ACCOUNT.credits} crédits sur {DEMO_ACCOUNT.creditsTotal}
+          {plan ? `${total} crédits sur ${allotment}` : `${total} crédit${total > 1 ? 's' : ''}`}
         </div>
       </Link>
     </aside>
