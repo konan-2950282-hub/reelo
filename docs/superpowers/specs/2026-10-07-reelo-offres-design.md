@@ -5,12 +5,12 @@ PRD source : https://claude.ai/artifact/U1Dpa9UjuhPwvRbBcHfBBY
 ## Décisions produit
 
 - Cible V1 : **grand public uniquement** (créateurs + particuliers). Pas d'offre entreprise pour l'instant.
-- **Pas d'offre gratuite** : 3 offres payantes + recharge.
+- **Pas d'offre gratuite** : 3 offres payantes + recharge. Seule exception : un essai de 4 s du double avant le paiement (voir « Essai gratuit »).
 - On code directement (pas de phase de validation manuelle avant le code).
 - Base de données : **Neon** (pas Supabase). Fichiers : Cloudinary.
 - Inscription : **e-mail** uniquement en V1 (téléphone plus tard).
-- Montage / rendu vidéo : **Remotion** (+ Remotion Lambda), pas HyperFrames. Claude écrit le plan de montage, Remotion l'exécute.
-- Avatar : **HeyGen Avatar IV** par défaut, interchangeable en une ligne (Kling Avatar v2, OmniHuman 1.5). Choix final après test sur 4 photos variées.
+- Montage / rendu vidéo : **Remotion**, pas HyperFrames. Claude écrit le plan de montage, Remotion l'exécute. Rendu sur **Vercel Sandbox** (`@remotion/vercel`, pas de compte AWS) ; passage à Remotion Lambda seulement si le volume l'exige.
+- Avatar (validé après test le 2026-10-08) : **HeyGen Avatar IV** pour le double qui parle, **Nano Banana Pro → Kling Avatar v2 Pro** pour le produit en main. Moteurs interchangeables en une ligne (secours : OmniHuman 1.5).
 
 ## Règle des crédits
 
@@ -73,9 +73,30 @@ L'avatar n'apparaît que sur ~10 s par vidéo (début + fin), le reste en textes
 
 - Voix : clonée (ElevenLabs) ou audio du client, dans les deux cas. Montage final : Remotion.
 - La vraie photo du produit est aussi montrée en plan fixe (Remotion) : le logo/texte peut être déformé sur l'image générée.
-- Moteurs provisoires jusqu'au test sur 3 produits et visages africains ; si HeyGen rend aussi bien sur les produits, il remplace Kling. Code pensé pour changer de moteur sans tout recoder.
+- Test du 2026-10-08 (selfies du fondateur + un sac, voix de test) :
+  - HeyGen : lèvres les plus justes, ≈ 75 à 95 s pour 11 s de vidéo, 0,0385 $/s confirmé. Mais avec des gestes demandés (`motion_prompt`), il invente des défauts (3e main, lettres sur un vêtement) → **HeyGen sans gestes de mains** : `expressiveness: high` + mouvements de tête et sourire seulement.
+  - Kling : gestes naturels sans défaut vu, mais ≈ 6 min 20 pour 12 s et 0,115 $/s → garder **3 à 4 s de Kling** par vidéo produit, **découpées en morceaux générés en parallèle**, le reste en HeyGen + scènes Remotion.
+  - Nano Banana Pro : sac reproduit fidèlement, ≈ 30 s, 0,15 $. L'image et le `motion_prompt` doivent être écrits ensemble (ne jamais demander un geste avec une main qui tient déjà le produit).
+  - Le selfie doit être de face et bien éclairé : l'appli refuse une photo trop sombre.
+- Code pensé pour changer de moteur sans tout recoder.
 - Secours : OmniHuman 1.5 (via fal.ai).
 - Traduction de la vidéo : hors V1.
+
+## Essai gratuit (moment waouh avant le paiement)
+
+Le client voit **son double parler avec sa vraie voix** avant de payer.
+
+1. Selfie (consignes : de face, bien éclairé ; refus si trop sombre).
+2. Case d'accord « J'accepte que Reelo crée mon double ».
+3. Il enregistre une **phrase fixe** d'environ 4 s : « Salut ! C'est moi, version Reelo ! »
+4. E-mail + code, juste avant de lancer la génération (aucun coût avant un e-mail vérifié).
+5. Écran d'attente animé (≈ 1 min 30), puis la vidéo avec filigrane Reelo et le bouton « Fais ta vraie pub → » vers les offres.
+
+- Moteur : **HeyGen Avatar IV** (la meilleure qualité, choix du fondateur), audio du client (pas de clonage).
+- Coût : ≈ **90 FCFA par essai**. 2 000 essais ≈ 180 000 FCFA, soit ≈ 2 600 FCFA par client gagné à 3,5 % de conversion.
+- Garde-fous : **1 essai par e-mail vérifié**, **plafond de 50 essais par jour** (≈ 4 500 FCFA / jour au maximum), filigrane.
+- Le selfie et l'accord sont réutilisés comme double du client après paiement (modèle `Double`) : rien à refaire.
+- Valeurs par défaut (plafond, phrase, place de l'e-mail) modifiables sans recoder.
 
 ## Fonctions audio / sous-titres
 
@@ -89,7 +110,7 @@ L'avatar n'apparaît que sur ~10 s par vidéo (début + fin), le reste en textes
 | HeyGen Avatar IV (0,0385 $/s, avatar sur 10 s) | ≈ 224 FCFA |
 | ElevenLabs (Multilingual v2, ~450 caractères) | ≈ 21 FCFA |
 | Claude (script) | ≈ 4 FCFA |
-| Remotion Lambda (rendu) | ≈ 9 FCFA |
+| Rendu Remotion (Vercel Sandbox, estimation non mesurée) | ≈ 10 à 20 FCFA |
 | **Total** | **≈ 265 FCFA** |
 
 - Coût réaliste retenu (corrections incluses) : **≈ 350 FCFA / vidéo**. Pire cas : ≈ 600 FCFA.
@@ -114,7 +135,9 @@ L'avatar n'apparaît que sur ~10 s par vidéo (début + fin), le reste en textes
 - Frais réels Chariow par opérateur, et conditions d'ouverture du compte (KYC).
 - Coût du dépôt de marque OAPI.
 - Prix de transcription (sous-titres auto).
-- Qualité des avatars sur visages africains et en français (test avant lancement).
+- Qualité des avatars sur d'autres visages africains (femmes, peaux et âges variés) et avec la vraie voix clonée : premier test fait le 2026-10-08 sur un seul visage.
+- Temps et coût réels du rendu Vercel Sandbox, et gain du découpage Kling en parallèle.
+- Clés HeyGen et fal.ai collées dans une conversation : à régénérer avant le lancement public.
 
 ## Hors V1
 
