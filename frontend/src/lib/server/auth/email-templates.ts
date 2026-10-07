@@ -1,5 +1,5 @@
 // Source: RESEARCH.md Pattern 19 — D-15/D-16 email template factories.
-// English by default (per D-15) — fork-edit to localize.
+// Localized to French for Reelo (fork of the English D-15 default).
 // Plain HTML (per D-16) — no MJML / React Email; per-project may swap.
 //
 // Phase 5's email-queue cron consumes outbox `email.*` events and calls these
@@ -56,36 +56,70 @@ function htmlEscape(s: string): string {
 }
 
 /**
- * Render the TTL window as "in N minutes" / "in N hours" — rounds to the
- * unit the user would actually read. Falls back to a vague "soon" when no
+ * Render the TTL window as "dans N minutes" / "dans N heures" — rounds to the
+ * unit the user would actually read. Falls back to a vague "bientôt" when no
  * timestamp is provided or the parse fails (defensive: a malformed payload
  * should never break email rendering).
  *
  * Bias rounding toward the FLOOR so we never overstate the TTL: telling a
- * user "in 15 minutes" when 14m59s remain (and the code is about to expire)
- * leads to a frustrating retry loop. Floor it to "in 14 minutes" — they may
+ * user "dans 15 minutes" when 14m59s remain (and the code is about to expire)
+ * leads to a frustrating retry loop. Floor it to "dans 14 minutes" — they may
  * be earlier than promised, never later.
  */
 function ttlWording(expiresAtIso: string | undefined): string {
-  if (!expiresAtIso) return 'soon';
+  if (!expiresAtIso) return 'bientôt';
   const expiresMs = Date.parse(expiresAtIso);
-  if (Number.isNaN(expiresMs)) return 'soon';
+  if (Number.isNaN(expiresMs)) return 'bientôt';
   const remainingMs = expiresMs - Date.now();
-  if (remainingMs <= 0) return 'soon'; // expired by the time we render; pre-cron drift
+  if (remainingMs <= 0) return 'bientôt'; // expired by the time we render; pre-cron drift
   const minutes = Math.floor(remainingMs / 60_000);
-  if (minutes < 1) return 'in less than a minute';
-  if (minutes < 60) return `in ${minutes} minute${minutes === 1 ? '' : 's'}`;
+  if (minutes < 1) return 'dans moins d’une minute';
+  if (minutes < 60) return `dans ${minutes} minute${minutes === 1 ? '' : 's'}`;
   const hours = Math.floor(minutes / 60);
-  return `in ${hours} hour${hours === 1 ? '' : 's'}`;
+  return `dans ${hours} heure${hours === 1 ? '' : 's'}`;
+}
+
+// Reelo-branded, email-client-safe layout (tables + inline styles only).
+function layout(opts: {
+  preheader: string;
+  title: string;
+  intro: string;
+  code: string;
+  ttl: string;
+}): string {
+  const { preheader, title, intro, code, ttl } = opts;
+  return `<!doctype html><html lang="fr"><body style="margin:0;padding:0;background:#FFF8F1;">
+<span style="display:none;max-height:0;overflow:hidden;opacity:0;">${preheader}</span>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#FFF8F1;padding:32px 16px;font-family:Arial,Helvetica,sans-serif;color:#1A1714;">
+<tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;">
+<tr><td style="padding:0 4px 20px;font-size:28px;font-weight:800;letter-spacing:-1px;">reel<span style="color:#FF5A1F;">o</span></td></tr>
+<tr><td style="background:#FFFFFF;border-radius:24px;padding:32px 28px;">
+<h1 style="margin:0 0 12px;font-size:24px;line-height:1.2;font-weight:800;">${title}</h1>
+<p style="margin:0 0 24px;font-size:16px;line-height:1.5;color:#4A443D;">${intro}</p>
+<div style="background:#FFF4EA;border-radius:16px;padding:20px;text-align:center;font-family:'Courier New',monospace;font-size:32px;font-weight:700;letter-spacing:8px;color:#1A1714;">${code}</div>
+<p style="margin:20px 0 0;font-size:14px;line-height:1.5;color:#6B645C;">Ce code expire ${ttl}. Si tu n’as rien demandé, ignore simplement cet e-mail.</p>
+</td></tr>
+<tr><td style="padding:20px 4px 0;font-size:12px;line-height:1.5;color:#8A8178;">Reelo · Tu écris. Ton double parle.<br>Abidjan · Dakar</td></tr>
+</table>
+</td></tr>
+</table>
+</body></html>`;
 }
 
 export function verificationEmail(args: VerificationEmailArgs): EmailTemplate {
   const code = htmlEscape(args.code);
   const ttl = ttlWording(args.expiresAt);
   return {
-    subject: 'Verify your email',
-    html: `<p>Hi,</p><p>Your verification code is <strong>${code}</strong>.</p><p>It expires ${ttl}. If you did not request this, ignore this email.</p>`,
-    text: `Your verification code is ${args.code}. It expires ${ttl}. If you did not request this, ignore this email.`,
+    subject: `Ton code Reelo : ${args.code}`,
+    html: layout({
+      preheader: `Ton code de vérification : ${code}`,
+      title: 'Bienvenue sur Reelo !',
+      intro: 'Voici ton code pour confirmer ton adresse e-mail. Tape-le dans l’application.',
+      code,
+      ttl,
+    }),
+    text: `Bienvenue sur Reelo !\n\nTon code de vérification : ${args.code}\n\nCe code expire ${ttl}. Si tu n’as rien demandé, ignore simplement cet e-mail.\n\nReelo · Tu écris. Ton double parle.`,
   };
 }
 
@@ -93,8 +127,14 @@ export function resetPasswordEmail(args: ResetPasswordEmailArgs): EmailTemplate 
   const code = htmlEscape(args.code);
   const ttl = ttlWording(args.expiresAt);
   return {
-    subject: 'Reset your password',
-    html: `<p>Hi,</p><p>Your password reset code is <strong>${code}</strong>.</p><p>It expires ${ttl}. If you did not request this, ignore this email.</p>`,
-    text: `Your password reset code is ${args.code}. It expires ${ttl}. If you did not request this, ignore this email.`,
+    subject: `Ton code pour changer de mot de passe : ${args.code}`,
+    html: layout({
+      preheader: `Code pour changer ton mot de passe : ${code}`,
+      title: 'Nouveau mot de passe',
+      intro: 'Tu as demandé à changer ton mot de passe Reelo. Voici ton code :',
+      code,
+      ttl,
+    }),
+    text: `Tu as demandé à changer ton mot de passe Reelo.\n\nTon code : ${args.code}\n\nCe code expire ${ttl}. Si tu n’as rien demandé, ignore simplement cet e-mail : ton mot de passe ne change pas.\n\nReelo · Tu écris. Ton double parle.`,
   };
 }
