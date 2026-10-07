@@ -156,10 +156,13 @@ export function AuthSheet({
   open,
   initialMode,
   onClose,
+  onSignedIn,
 }: {
   open: boolean;
   initialMode: AuthMode;
   onClose: () => void;
+  /** Stay on the page once signed in (free trial) instead of navigating away. */
+  onSignedIn?: () => void;
 }) {
   const router = useRouter();
   const { refresh } = useAuth();
@@ -240,7 +243,8 @@ export function AuthSheet({
         if (res.csrfToken) storeCsrfToken(res.csrfToken);
         await refresh();
         onClose();
-        router.push('/app');
+        if (onSignedIn) onSignedIn();
+        else router.push('/app');
       } catch (err) {
         if (err instanceof ApiError && err.code === 'EMAIL_NOT_VERIFIED') {
           await api('/api/auth/resend-verification', { method: 'POST', body: { email } }).catch(
@@ -266,7 +270,8 @@ export function AuthSheet({
       if (res.csrfToken) storeCsrfToken(res.csrfToken);
       await refresh();
       onClose();
-      router.push(afterVerify);
+      if (onSignedIn) onSignedIn();
+      else router.push(afterVerify);
     });
   };
 

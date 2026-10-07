@@ -106,7 +106,8 @@ export function Landing() {
   const [faq, setFaq] = useState(0);
 
   const openAuth = (mode: AuthMode) => setAuth({ open: true, mode });
-  const startCta = () => (user ? (window.location.href = '/app') : openAuth('signup'));
+  // Visitors start with the free trial (their double speaking) before any paywall.
+  const startCta = () => (window.location.href = user ? '/app' : '/essai');
 
   return (
     <div className="bg-cream min-h-screen">
@@ -203,10 +204,10 @@ export function Landing() {
               onClick={startCta}
               className="bg-brand flex h-[58px] items-center justify-center rounded-full text-lg font-bold text-white lg:h-16 lg:px-9 lg:text-[19px]"
             >
-              Créer mon double
+              {user ? 'Mon espace' : 'Vois ton double gratuitement'}
             </button>
             <p className="text-muted text-center text-[13px] lg:text-[15px]">
-              Dès 5 500 FCFA / mois<span className="lg:hidden"> · Wave, Orange Money, MTN</span>
+              Essai gratuit en 1 minute · puis dès 5 500 FCFA / mois
             </p>
           </div>
         </div>

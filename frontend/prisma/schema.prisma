@@ -48,6 +48,8 @@ model User {
   creditBalance      CreditBalance?
   creditTransactions CreditTransaction[]
   double             Double?
+  videos             Video[]
+  trial              Trial?
 
   // Multi-tenancy is opt-in per project: by default no resource is org-scoped.
   // Apps that need it (marketplace, B2B SaaS, classifieds) wire owner relations
@@ -415,4 +417,85 @@ model Double {
   readyAt      DateTime?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
+}
+
+// Free trial before the paywall: the double's photo says a fixed ~4 s
+// sentence in the user's own recorded voice (HeyGen Avatar IV). One per
+// verified account (userId @unique); a FAILED trial can be retried.
+model Trial {
+  id            String    @id @default(cuid())
+  userId        String    @unique
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status        String    @default("PENDING") // PENDING | READY | FAILED
+  voiceId       String // Cloudinary public_id (resource_type video = audio)
+  voiceFormat   String
+  providerJobId String? // HeyGen video_id
+  failureCode   String?
+  seconds       Float? // billed video length
+  consentAt     DateTime
+  consentText   String
+  consentIp     String?
+  checkedAt     DateTime? // last provider status poll
+  readyAt       DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([createdAt])
+}
+
+// Cost counter: one row per paid provider call, so the admin can see the real
+// cost of each video / trial instead of an estimate. Amounts in micro-USD
+// (integer: 1 $ = 1 000 000) — never floats for money.
+model ProviderUsage {
+  id            String   @id @default(cuid())
+  userId        String?
+  refType       String // trial | video
+  refId         String
+  provider      String // heygen | fal | elevenlabs | anthropic | ...
+  model         String // e.g. avatar_iv, kling-avatar-v2-pro
+  units         Float
+  unit          String // second | image | character | token
+  costMicroUsd  Int
+  createdAt     DateTime @default(now())
+
+  @@index([refType, refId])
+  @@index([createdAt])
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Reelo — a generated video. Advanced step by step by the video-jobs cron
+// (and by the Studio while it polls): QUEUED → AVATAR → READY | FAILED.
+// Credits are spent at creation (refType "video", refId = id) and refunded
+// automatically on failure.
+// ─────────────────────────────────────────────────────────────────────────
+
+model Video {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  template     String // pub | astuce | annonce | presentation | temoignage
+  kind         String    @default("classic") // classic | product
+  title        String
+  script       String? // what the double says (null with the user's own audio)
+  audioSource  String // CLONE (ElevenLabs) | OWN (user's recording)
+  clipId       String? // Cloudinary id of the user's own audio
+  clipFormat   String?
+  credits      Int
+  status       String    @default("QUEUED") // QUEUED | AVATAR | READY | FAILED
+  attempts     Int       @default(0)
+  lockedUntil  DateTime?
+  audioId      String? // Cloudinary id of the audio sent to HeyGen
+  audioFormat  String?
+  avatarJobId  String? // HeyGen video_id
+  avatarAt     DateTime?
+  videoAssetId String? // Cloudinary id of the finished video
+  videoFormat  String?
+  durationS    Float?
+  error        String?
+  readyAt      DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([status, updatedAt])
 }
