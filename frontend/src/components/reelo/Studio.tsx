@@ -22,6 +22,7 @@ import {
 } from '@/lib/reelo/offers';
 import type { PayFrom } from '@/lib/reelo/pay';
 import { useCredits } from '@/lib/reelo/useCredits';
+import { writeScript } from '@/lib/reelo/scripts';
 
 type Stage = 'model' | 'text' | 'preview' | 'generating' | 'ready' | 'failed';
 type TextMode = 'write' | 'ai' | 'audio';
@@ -35,12 +36,6 @@ const MODELS: { id: VideoModel; name: string; tone: number }[] = [
 ];
 
 const MUSIC = ['Afro chill', 'Coupé-décalé', 'Calme', 'Sans musique'];
-
-// Demo scripts until the Claude-backed /api/scripts route exists.
-const AI_SCRIPTS = [
-  'Tu cherches un sac qui sort du lot ? Mes sacs en wax sont faits main, ici à Abidjan. Et ce week-end, c’est -20 % sur tout ! Écris-moi vite sur WhatsApp.',
-  'Stop ! Avant de partir ce week-end, regarde ça : nos sacs en wax faits main sont à -20 %. Six couleurs, quantités limitées. Commande sur WhatsApp !',
-];
 
 const MINI_WAVE = [
   6, 10, 16, 12, 18, 8, 14, 20, 10, 6, 12, 18, 16, 8, 10, 14, 20, 12, 6, 10, 16, 8, 12, 18, 10, 6,
@@ -82,8 +77,12 @@ export function Studio() {
   const [mode, setMode] = useState<TextMode>('write');
   const [text, setText] = useState('');
   const [topic, setTopic] = useState('');
+  // Every version Claude wrote (edits are saved in place); aiIdx = the one shown.
+  const [aiVersions, setAiVersions] = useState<string[]>([]);
   const [aiIdx, setAiIdx] = useState<number | null>(null);
   const [aiEditing, setAiEditing] = useState(false);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
   const [audio, setAudio] = useState<{ name: string; url: string; dur: string } | null>(null);
   const [recording, setRecording] = useState(false);
   const [music, setMusic] = useState(0);
@@ -94,7 +93,31 @@ export function Studio() {
 
   const limitedModels = allowed.length < MODELS.length;
   const chosen = MODELS[model] ?? MODELS[0]!;
-  const aiScript = aiIdx === null ? '' : (AI_SCRIPTS[aiIdx % AI_SCRIPTS.length] ?? '');
+  const aiScript = aiIdx === null ? '' : (aiVersions[aiIdx] ?? '');
+
+  async function askAI(another: boolean) {
+    setAiLoading(true);
+    setAiError(null);
+    setAiEditing(false);
+    try {
+      const script = await writeScript({
+        model: chosen.id,
+        topic,
+        ...(another ? { previous: aiVersions } : {}),
+      });
+      setAiVersions((v) => [...v, script]);
+      setAiIdx(aiVersions.length);
+    } catch (e) {
+      setAiError((e as Error).message);
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
+  function editAI(value: string) {
+    if (aiIdx === null) return;
+    setAiVersions((v) => v.map((s, i) => (i === aiIdx ? value : s)));
+  }
   const scriptText = mode === 'ai' ? aiScript : text;
   const seconds = estimateSeconds(scriptText);
 
@@ -391,14 +414,19 @@ export function Studio() {
                     className="min-h-[72px] resize-none rounded-2xl bg-white px-4 py-3.5 text-base leading-[1.4] shadow-[inset_0_0_0_1.5px_#E5DCD2] outline-none"
                   />
                 </label>
+                {aiError && (
+                  <p className="bg-fail-soft text-fail-ink rounded-[14px] px-4 py-3 text-[15px] leading-[1.4] font-semibold">
+                    {aiError}
+                  </p>
+                )}
                 {aiIdx === null ? (
                   <button
                     type="button"
-                    disabled={!topic.trim()}
-                    onClick={() => setAiIdx(0)}
+                    disabled={topic.trim().length < 3 || aiLoading}
+                    onClick={() => void askAI(false)}
                     className="bg-ink text-cream-2 flex h-12 items-center justify-center rounded-full font-bold disabled:opacity-40"
                   >
-                    Écrire mon script
+                    {aiLoading ? 'L’IA écrit ton script…' : 'Écrire mon script'}
                   </button>
                 ) : (
                   <div className="flex flex-col gap-3 rounded-[20px] bg-white p-[18px] shadow-[inset_0_0_0_2px_#FF5A1F]">
@@ -406,14 +434,16 @@ export function Studio() {
                       <span className="bg-peach text-brand-deep rounded-full px-2.5 py-1 text-xs font-extrabold">
                         Script proposé
                       </span>
-                      <span className="text-muted text-[13px]">
-                        ≈ {estimateSeconds(aiScript)} s
+                      <span
+                        className={`text-[13px] ${estimateSeconds(aiScript) > maxS ? 'text-fail font-bold' : 'text-muted'}`}
+                      >
+                        ≈ {estimateSeconds(aiScript)} s · max. {maxS} s
                       </span>
                     </div>
                     {aiEditing ? (
                       <textarea
-                        value={text || aiScript}
-                        onChange={(e) => setText(e.target.value)}
+                        value={aiScript}
+                        onChange={(e) => editAI(e.target.value)}
                         className="min-h-[140px] resize-none text-[17px] leading-normal outline-none"
                       />
                     ) : (
@@ -422,24 +452,44 @@ export function Studio() {
                     <div className="flex gap-2">
                       <button
                         type="button"
-                        onClick={() => {
-                          if (!aiEditing) setText(aiScript);
-                          setAiEditing((e) => !e);
-                        }}
+                        onClick={() => setAiEditing((e) => !e)}
                         className="flex h-10 items-center rounded-full px-3.5 text-sm font-bold shadow-[inset_0_0_0_1.5px_#1A1714]"
                       >
                         {aiEditing ? 'Terminé' : 'Modifier'}
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          setAiEditing(false);
-                          setAiIdx((i) => (i ?? 0) + 1);
-                        }}
-                        className="flex h-10 items-center rounded-full px-3.5 text-sm font-bold shadow-[inset_0_0_0_1.5px_#1A1714]"
+                        disabled={aiLoading || topic.trim().length < 3}
+                        onClick={() => void askAI(true)}
+                        className="flex h-10 items-center rounded-full px-3.5 text-sm font-bold shadow-[inset_0_0_0_1.5px_#1A1714] disabled:opacity-40"
                       >
-                        Autre version
+                        {aiLoading ? 'Ça arrive…' : 'Autre version'}
                       </button>
+                      {aiVersions.length > 1 && (
+                        <span className="text-muted ml-auto flex items-center gap-1 text-[13px] font-bold">
+                          <button
+                            type="button"
+                            aria-label="Version précédente"
+                            disabled={aiIdx === 0}
+                            onClick={() => setAiIdx((i) => Math.max(0, (i ?? 0) - 1))}
+                            className="h-8 w-8 rounded-full disabled:opacity-30"
+                          >
+                            ‹
+                          </button>
+                          {aiIdx + 1}/{aiVersions.length}
+                          <button
+                            type="button"
+                            aria-label="Version suivante"
+                            disabled={aiIdx === aiVersions.length - 1}
+                            onClick={() =>
+                              setAiIdx((i) => Math.min(aiVersions.length - 1, (i ?? 0) + 1))
+                            }
+                            className="h-8 w-8 rounded-full disabled:opacity-30"
+                          >
+                            ›
+                          </button>
+                        </span>
+                      )}
                     </div>
                   </div>
                 )}
