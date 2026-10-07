@@ -65,8 +65,8 @@ describe('reconcileOrder', () => {
   });
 
   it('adds recharge credits for a recharge pack', async () => {
-    const o = order({ amount: 6000, metadata: { item: 'recharge-3' } });
-    const s = sale({ amount: { value: 6000, currency: 'XOF' } });
+    const o = order({ amount: 5300, metadata: { item: 'recharge-3' } });
+    const s = sale({ amount: { value: 5300, currency: 'XOF' } });
     expect(await reconcileOrder(prismaMock as never, cfg, o, deps(s))).toBe('paid');
     expect(adjustRechargeTx).toHaveBeenCalledWith(
       prismaMock,

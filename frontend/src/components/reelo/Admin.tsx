@@ -84,7 +84,7 @@ const TXS: [string, string, string, string, string, keyof typeof PS][] = [
   ['WV-88213', 'Aminata Koné', 'Offre Créateur', 'Wave', '10 000 FCFA', 'ok'],
   ['OM-55102', 'Moussa Diop', 'Offre Pro', 'Orange Money', '18 000 FCFA', 'ok'],
   ['MT-20981', 'Fatou Sow', 'Recharge 1 crédit', 'MTN MoMo', '2 000 FCFA', 'ko'],
-  ['WV-88207', 'Koffi Yao', 'Recharge 3 crédits', 'Wave', '6 000 FCFA', 'wait'],
+  ['WV-88207', 'Koffi Yao', 'Recharge 3 crédits', 'Wave', '5 300 FCFA', 'wait'],
   ['OM-55099', 'Awa Ndiaye', 'Offre Mini', 'Orange Money', '5 500 FCFA', 'ok'],
   ['WV-88199', 'Ibrahim Traoré', 'Offre Pro', 'Wave', '18 000 FCFA', 'ok'],
   ['MT-20977', 'Cheikh Fall', 'Offre Mini', 'MTN MoMo', '5 500 FCFA', 'ko'],

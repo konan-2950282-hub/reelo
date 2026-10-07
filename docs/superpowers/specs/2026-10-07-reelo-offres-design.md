@@ -17,7 +17,7 @@ PRD source : https://claude.ai/artifact/U1Dpa9UjuhPwvRbBcHfBBY
 - **1 crédit = 1 vidéo avec le double.**
 - Une offre = un paiement mensuel qui donne des crédits valables 30 jours.
 - Mobile money = pas de prélèvement automatique : rappel avant échéance, le client repaie en un clic.
-- Recharge : **2 000 FCFA le crédit**, quantité au choix, à tout moment, pour toutes les offres. Les crédits rechargés n'expirent pas.
+- Recharge : **2 000 FCFA le crédit**, ou **pack de 3 à 5 300 FCFA** (promo voulue pour pousser à recharger plus, décidée le 2026-10-07 en sachant qu'il revient moins cher que le Mini et n'expire pas). Les crédits rechargés n'expirent pas.
 - Ordre de consommation : d'abord les crédits de l'offre (ceux qui expirent), puis les crédits rechargés.
 - Points de recharge : fenêtre « plus de crédits » au moment de générer (recharger ou passer à l'offre supérieure), bouton sur le tableau de bord, onglet Crédits et offre.
 - Marge recharge : ≈ 80 % (vidéo classique, 1 crédit) ; ≈ 72 % (vidéo produit, 2 crédits).
@@ -36,7 +36,7 @@ PRD source : https://claude.ai/artifact/U1Dpa9UjuhPwvRbBcHfBBY
 ## Paiement (étape 4) : Chariow
 
 - Prestataire : **Chariow** (page de paiement hébergée : Wave, Orange Money, MTN, Moov, carte), un seul compte plateforme. Bictorys abandonné (code du kit laissé inactif).
-- Chariow débite le prix de **son** produit : 5 produits à créer, au prix exact (Mini 5 500, Créateur 10 000, Pro 18 000, Recharge 1 = 2 000, Recharge 3 = 6 000). Si un prix diffère, le paiement est refusé avant de partir chez Chariow.
+- Chariow débite le prix de **son** produit : 5 produits à créer, au prix exact (Mini 5 500, Créateur 10 000, Pro 18 000, Recharge 1 = 2 000, Recharge 3 = 5 300). Si un prix diffère, le paiement est refusé avant de partir chez Chariow.
 - Commandes dans la table `Order` (provider `chariow`). Crédit uniquement après relecture de la vente chez Chariow (`GET /sales/{id}`) : par la page `/paiement/retour` (toutes les 3 s), le webhook et le cron `order-expiration` (5 min, relit aussi les échecs pendant 14 jours). Montant différent de plus de 5 % → statut `REVIEW`, rien n'est crédité.
 - Doc complète : skill `.claude/skills/chariow-integration`.
 

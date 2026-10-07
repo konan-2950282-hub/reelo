@@ -14,8 +14,9 @@ import { FlowFooter, FlowFrame, Lock, Segmented, Sheet, btnGhost, btnPrimary, h1
 import { PayPanel } from './Pay';
 import {
   RECHARGE_PACKS,
-  RECHARGE_PRICE_FCFA,
   fcfa,
+  rechargePrice,
+  rechargeSaving,
   type RechargePack,
   type VideoModel,
 } from '@/lib/reelo/offers';
@@ -682,11 +683,18 @@ export function RechargeChoices({ from }: { from: PayFrom }) {
               {n} vidéo{n > 1 ? 's' : ''}
             </span>
           </span>
-          <span className="text-base font-extrabold">{fcfa(n * RECHARGE_PRICE_FCFA)} FCFA</span>
+          <span className="flex flex-col items-end gap-1">
+            {rechargeSaving(n) > 0 && (
+              <span className="bg-mango rounded-full px-2 py-[3px] text-[11px] font-extrabold">
+                −{fcfa(rechargeSaving(n))} FCFA
+              </span>
+            )}
+            <span className="text-base font-extrabold">{fcfa(rechargePrice(n))} FCFA</span>
+          </span>
         </button>
       ))}
       <button type="button" className={btnPrimary} onClick={() => setPaying(true)}>
-        Recharger {fcfa(qty * RECHARGE_PRICE_FCFA)} FCFA
+        Recharger {fcfa(rechargePrice(qty))} FCFA
       </button>
     </>
   );

@@ -141,6 +141,16 @@ export function planById(id: PlanId): Plan {
  */
 export const RECHARGE_PACKS = [1, 3] as const;
 export type RechargePack = (typeof RECHARGE_PACKS)[number];
+
+/** Pack price. The 3-credit pack is a promo (5 300 instead of 6 000) to push bigger top-ups. */
+const RECHARGE_PACK_PRICE: Record<RechargePack, number> = { 1: RECHARGE_PRICE_FCFA, 3: 5300 };
+export function rechargePrice(n: RechargePack): number {
+  return RECHARGE_PACK_PRICE[n];
+}
+/** FCFA saved vs buying the credits one by one (0 = no promo). */
+export function rechargeSaving(n: RechargePack): number {
+  return n * RECHARGE_PRICE_FCFA - rechargePrice(n);
+}
 export type PurchaseItemId = PlanId | `recharge-${RechargePack}`;
 
 export interface PurchaseItem {
@@ -160,7 +170,7 @@ export const PURCHASE_ITEMS: readonly PurchaseItem[] = [
   ...RECHARGE_PACKS.map((n) => ({
     id: `recharge-${n}` as const,
     label: `Recharge ${n} crédit${n > 1 ? 's' : ''}`,
-    priceFcfa: n * RECHARGE_PRICE_FCFA,
+    priceFcfa: rechargePrice(n),
     grant: { kind: 'recharge' as const, credits: n },
   })),
 ];
