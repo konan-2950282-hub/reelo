@@ -1,1 +1,34 @@
 @import 'tailwindcss';
+
+/* Reelo design tokens — mirror of the Claude Design project "Reelo" (Système). */
+@theme {
+  --color-brand: #ff5a1f;
+  --color-brand-dark: #c9400e;
+  --color-brand-deep: #b23e10;
+  --color-mango: #ffc23d;
+  --color-ink: #1a1714;
+  --color-ink-soft: #4a443d;
+  --color-muted: #6b645c;
+  --color-muted-2: #8a8178;
+  --color-cream: #fff8f1;
+  --color-cream-2: #fff4ea;
+  --color-peach: #ffe7d6;
+  --color-line: #f0e4d7;
+  --color-line-2: #e5dcd2;
+  --color-sand: #f5eee6;
+  --color-ready: #1f9d55;
+  --color-fail: #e5372b;
+  --color-fail-soft: #fde8e6;
+  --color-fail-ink: #a3231a;
+}
+
+@theme inline {
+  --font-sans: var(--font-dm-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-bricolage), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-dm-mono), ui-monospace, monospace;
+}
+
+body {
+  background: var(--color-cream);
+  color: var(--color-ink);
+}
