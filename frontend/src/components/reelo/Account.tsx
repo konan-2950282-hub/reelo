@@ -15,7 +15,9 @@ import { frMessage } from './AuthSheet';
 import { Sheet, btnOutline, btnPrimary } from './ui';
 import { firstNameFromEmail } from '@/lib/reelo/demo';
 import { frDate, useCredits, type CreditSummary } from '@/lib/reelo/useCredits';
-import { PLANS, fcfa, type PlanId } from '@/lib/reelo/offers';
+import { PLANS, fcfa, type PaymentRow, type PlanId, type PurchaseItemId } from '@/lib/reelo/offers';
+import { useApi } from '@/lib/useApi';
+import { PaySheet } from './Pay';
 
 type Tab = 'double' | 'marque' | 'credits' | 'parametres';
 const TABS: { k: Tab; l: string }[] = [
@@ -30,12 +32,11 @@ const MINI_WAVE = [
   14, 8, 10, 6,
 ];
 
-const PAYMENTS = [
-  { l: 'Offre Créateur', d: '7 oct.', m: 'Wave', a: 10000, ok: true },
-  { l: 'Recharge 1 crédit', d: '28 sept.', m: 'Orange Money', a: 2000, ok: true },
-  { l: 'Recharge 1 crédit', d: '28 sept.', m: 'Orange Money', a: 2000, ok: false },
-  { l: 'Offre Mini', d: '7 sept.', m: 'MTN MoMo', a: 5500, ok: true },
-];
+const PAY_STATUS: Record<PaymentRow['status'], { l: string; c: string }> = {
+  PAID: { l: 'Réussi', c: 'text-ready' },
+  PENDING: { l: 'En attente', c: 'text-[#B87A00]' },
+  FAILED: { l: 'Échoué', c: 'text-[#C42A1F]' },
+};
 
 const inputCls =
   'h-[54px] w-full rounded-[14px] border-[1.5px] border-line-2 bg-white px-4 text-base outline-none focus:border-2 focus:border-brand';
@@ -266,9 +267,11 @@ function BrandTab({ summary }: { summary: CreditSummary }) {
 }
 
 function CreditsTab({ summary }: { summary: CreditSummary }) {
-  const { toast } = useToast();
   const [recharge, setRecharge] = useState(false);
   const [change, setChange] = useState(false);
+  const [payItem, setPayItem] = useState<PurchaseItemId | null>(null);
+  const history = useApi<{ items: PaymentRow[] }>('/api/payments', { staleTime: 15_000 });
+  const payments = history.data?.items ?? [];
   const planId: PlanId | null = summary.plan?.id ?? null;
   const plan = planId ? (PLANS.find((p) => p.id === planId) ?? null) : null;
   const c = summary.credits;
@@ -317,7 +320,7 @@ function CreditsTab({ summary }: { summary: CreditSummary }) {
           </button>
           <button
             type="button"
-            onClick={() => toast('Le paiement mobile money arrive bientôt.', 'info')}
+            onClick={() => (planId ? setPayItem(planId) : setChange(true))}
             className="flex h-[46px] items-center justify-center rounded-full text-[15px] font-bold shadow-[inset_0_0_0_1.5px_rgba(255,244,234,.5)]"
           >
             {plan ? 'Renouveler' : 'Choisir une offre'}
@@ -334,21 +337,26 @@ function CreditsTab({ summary }: { summary: CreditSummary }) {
       </button>
       <div className="mt-1.5 text-base font-extrabold">Historique des paiements</div>
       <div className="overflow-hidden rounded-[18px] bg-white">
-        {PAYMENTS.map((p, i) => (
+        {payments.length === 0 && (
+          <p className="text-muted px-4 py-4 text-sm">
+            {history.loading ? 'Chargement…' : 'Aucun paiement pour l’instant.'}
+          </p>
+        )}
+        {payments.map((p, i) => (
           <div
-            key={i}
+            key={p.id}
             className={`flex items-center gap-3 px-4 py-3 ${i ? 'border-sand border-t' : ''}`}
           >
             <div className="flex flex-1 flex-col gap-0.5">
-              <span className="text-sm font-bold">{p.l}</span>
-              <span className="text-muted-2 text-xs">
-                {p.d} · {p.m}
-              </span>
+              <span className="text-sm font-bold">{p.label}</span>
+              <span className="text-muted-2 text-xs">{frDate(p.createdAt)}</span>
             </div>
             <div className="flex flex-col items-end gap-0.5">
-              <span className="text-sm font-extrabold">{fcfa(p.a)} FCFA</span>
-              <span className={`text-[11px] font-bold ${p.ok ? 'text-ready' : 'text-[#C42A1F]'}`}>
-                {p.ok ? 'Réussi' : 'Échoué'}
+              <span className="text-sm font-extrabold">
+                {fcfa(p.amount)} {p.currency === 'XOF' ? 'FCFA' : p.currency}
+              </span>
+              <span className={`text-[11px] font-bold ${PAY_STATUS[p.status].c}`}>
+                {PAY_STATUS[p.status].l}
               </span>
             </div>
           </div>
@@ -362,7 +370,7 @@ function CreditsTab({ summary }: { summary: CreditSummary }) {
         <p className="text-ink-soft text-[15px]">
           1 crédit = 1 vidéo. Tes crédits rechargés n’expirent pas.
         </p>
-        <RechargeChoices />
+        <RechargeChoices from="compte" />
       </Sheet>
 
       <Sheet open={change} onClose={() => setChange(false)}>
@@ -375,7 +383,7 @@ function CreditsTab({ summary }: { summary: CreditSummary }) {
             type="button"
             onClick={() => {
               setChange(false);
-              toast(`Le passage à ${p.name} arrive avec le paiement mobile money.`, 'info');
+              setPayItem(p.id);
             }}
             className="flex items-center justify-between rounded-2xl px-4 py-3.5 text-left"
             style={{
@@ -393,6 +401,8 @@ function CreditsTab({ summary }: { summary: CreditSummary }) {
           </button>
         ))}
       </Sheet>
+
+      <PaySheet item={payItem} from="compte" onClose={() => setPayItem(null)} />
     </>
   );
 }

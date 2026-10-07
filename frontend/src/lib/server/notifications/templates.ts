@@ -44,8 +44,8 @@ export function paymentReceived(
   return {
     userId,
     type: 'PAYMENT_RECEIVED',
-    title: 'Payment received',
-    body: `Order ${orderId} for ${amount} ${currency} confirmed.`,
+    title: 'Paiement reçu',
+    body: `Ton paiement de ${amount.toLocaleString('fr-FR')} ${currency === 'XOF' ? 'FCFA' : currency} est confirmé. Tes crédits sont ajoutés.`,
     data: { orderId, amount, currency },
     dedupeKey: `payment-received:${orderId}`,
   };

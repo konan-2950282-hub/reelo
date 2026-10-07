@@ -7,6 +7,8 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { verifyCronSecret } from '@/lib/server/cron/auth';
 import { withLease } from '@/lib/server/leader-lease';
 import { expirePendingOrders } from '@/lib/server/orders/expire';
+import { chariowConfig } from '@/lib/server/payments/chariow/client';
+import { reconcileDueOrders } from '@/lib/server/payments/chariow/reconcile';
 import { prisma } from '@/lib/server/prisma';
 import { redis } from '@/lib/server/redis';
 import { createLogger } from '@/lib/server/logger';
@@ -22,19 +24,24 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const ctx = makeRequestContext(req.headers);
   return withRequestContext(ctx, async () => {
     let processed = 0;
+    let reconciled = { checked: 0, paid: 0 };
 
     await withLease(redis ?? undefined, 'order-expiration', LEASE_TTL_MS, async () => {
       // D-14: helper reads Order.expiresAt set at creation time. The expiration-window
       // env (see .env.example) is documentation-only — forks adjusting checkout windows
       // tweak that value in their order-creation route (Phase 3) per RESEARCH A3.
       // This cron does NOT compute the cutoff itself.
+      // Reelo: re-read Chariow BEFORE expiring, so a sale paid late is
+      // credited instead of expired. Also re-checks FAILED/EXPIRED ≤ 14 days.
+      const cfg = chariowConfig();
+      if (cfg) reconciled = await reconcileDueOrders(prisma, cfg);
       const { expired } = await expirePendingOrders({ prisma });
       processed = expired;
-      log.info('order-expiration tick', { processed, requestId: ctx.requestId });
+      log.info('order-expiration tick', { processed, reconciled, requestId: ctx.requestId });
     });
 
     return NextResponse.json(
-      { ok: true, processed },
+      { ok: true, processed, reconciled },
       { headers: { 'x-request-id': ctx.requestId } },
     );
   });

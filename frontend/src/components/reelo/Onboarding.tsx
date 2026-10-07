@@ -1,8 +1,9 @@
 'use client';
 
 // Page 2 — Création du double (design 2.1 → 2.9).
-// Payment and double creation are simulated until Bictorys + the avatar
-// pipeline are wired. Preview states: ?etat=paiement-echec (2.4).
+// 2.1 pays through Chariow (hosted page); 2.2–2.4 live on /paiement/retour,
+// which sends the user back here with ?etape=photo. Users who already have
+// an active pass start at the photo. Double creation is still simulated.
 // Photo brightness (2.6) and voice recording (2.7) are real, in-browser.
 import { useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -10,29 +11,14 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/contexts/ToastContext';
 import { Steps } from './Steps';
 import { Thumb } from './Thumb';
-import { FlowFooter, FlowFrame, btnGhost, btnOutline, btnPrimary, h1Flow } from './ui';
+import { FlowFooter, FlowFrame, btnGhost, btnPrimary, h1Flow } from './ui';
+import { PayerFields, usePayer } from './Pay';
 import { PLANS, fcfa, type PlanId } from '@/lib/reelo/offers';
 import { firstNameFromEmail } from '@/lib/reelo/demo';
+import { payerReady, startPayment } from '@/lib/reelo/pay';
+import { useCredits } from '@/lib/reelo/useCredits';
 
-type Stage = 'plan' | 'paying' | 'paid' | 'payfail' | 'photo' | 'voice' | 'verify' | 'ready';
-type Wallet = 'wave' | 'orange' | 'mtn';
-
-const WALLETS: { id: Wallet; label: React.ReactNode; name: string; cls: string }[] = [
-  { id: 'wave', label: 'Wave', name: 'Wave', cls: 'bg-[#DDF6FD] text-[#07657F]' },
-  {
-    id: 'orange',
-    label: (
-      <>
-        Orange
-        <br />
-        Money
-      </>
-    ),
-    name: 'Orange Money',
-    cls: 'bg-ink text-[#FF7900] text-sm leading-[1.1]',
-  },
-  { id: 'mtn', label: 'MTN MoMo', name: 'MTN MoMo', cls: 'bg-[#FFCC00] text-ink text-sm' },
-];
+type Stage = 'plan' | 'photo' | 'voice' | 'verify' | 'ready';
 
 const PLAN_SUB: Record<PlanId, string> = {
   mini: '3 vidéos · 30 s max',
@@ -68,8 +54,6 @@ const WAVE_H = [
 
 const VOICE_MIN_S = 30;
 const VOICE_MAX_S = 60;
-const PAY_TIMEOUT_S = 120;
-
 function mmss(s: number) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
@@ -99,31 +83,19 @@ async function brightness(file: File): Promise<number> {
   }
 }
 
-function Circle({ tone, children }: { tone: 'ok' | 'ko'; children: React.ReactNode }) {
-  return (
-    <div
-      className={`flex h-28 w-28 items-center justify-center rounded-full text-[56px] font-extrabold text-white ${
-        tone === 'ok' ? 'bg-ready' : 'bg-fail'
-      }`}
-    >
-      {children}
-    </div>
-  );
-}
-
 export function Onboarding() {
   const router = useRouter();
   const params = useSearchParams();
   const { user } = useAuth();
   const { toast } = useToast();
   const name = user ? firstNameFromEmail(user.email) : '';
-  const payWillFail = params.get('etat') === 'paiement-echec';
+  const { summary } = useCredits();
 
-  const [stage, setStage] = useState<Stage>('plan');
+  const [stage, setStage] = useState<Stage>(params.get('etape') === 'photo' ? 'photo' : 'plan');
   const [planId, setPlanId] = useState<PlanId>((params.get('offre') as PlanId) ?? 'createur');
-  const [wallet, setWallet] = useState<Wallet>('wave');
-  const [phone, setPhone] = useState('');
-  const [payLeft, setPayLeft] = useState(PAY_TIMEOUT_S);
+  const [payer, setPayer] = usePayer();
+  const [paying, setPaying] = useState(false);
+  const [payErr, setPayErr] = useState<string | null>(null);
 
   const [photo, setPhoto] = useState<{ url: string; dark: boolean } | null>(null);
   const camRef = useRef<HTMLInputElement>(null);
@@ -139,20 +111,24 @@ export function Onboarding() {
   const selfieRef = useRef<HTMLInputElement>(null);
 
   const plan = PLANS.find((p) => p.id === planId) ?? PLANS[1]!;
-  const walletName = WALLETS.find((w) => w.id === wallet)?.name ?? 'Wave';
   const close = () => router.push('/app');
 
-  // Simulated payment confirmation.
+  // Already paying for a pass: no need to buy one to create the double.
+  const hasPlan = !!summary?.plan;
   useEffect(() => {
-    if (stage !== 'paying') return;
-    setPayLeft(PAY_TIMEOUT_S);
-    const tick = setInterval(() => setPayLeft((s) => Math.max(0, s - 1)), 1000);
-    const done = setTimeout(() => setStage(payWillFail ? 'payfail' : 'paid'), 4000);
-    return () => {
-      clearInterval(tick);
-      clearTimeout(done);
-    };
-  }, [stage, payWillFail]);
+    if (hasPlan) setStage((s) => (s === 'plan' ? 'photo' : s));
+  }, [hasPlan]);
+
+  async function pay() {
+    setPaying(true);
+    setPayErr(null);
+    try {
+      await startPayment(planId, payer, 'double');
+    } catch (e) {
+      setPayErr((e as Error).message);
+      setPaying(false);
+    }
+  }
 
   // Recording timer + auto-stop at the max.
   useEffect(() => {
@@ -256,146 +232,19 @@ export function Onboarding() {
                 </button>
               );
             })}
-            <div className="mt-2 text-base font-bold">Paie avec</div>
-            <div className="grid grid-cols-3 gap-2">
-              {WALLETS.map((w) => (
-                <button
-                  key={w.id}
-                  type="button"
-                  onClick={() => setWallet(w.id)}
-                  className={`flex h-16 items-center justify-center rounded-2xl text-center font-extrabold ${w.cls}`}
-                  style={{ boxShadow: wallet === w.id ? 'inset 0 0 0 2.5px #FF5A1F' : 'none' }}
-                >
-                  {w.label}
-                </button>
-              ))}
+            <div className="mt-2 flex flex-col gap-3">
+              <PayerFields payer={payer} onChange={setPayer} />
             </div>
-            <label className="flex flex-col gap-1.5">
-              <span className="text-sm font-bold">Ton numéro {walletName}</span>
-              <span className="border-line-2 focus-within:border-brand flex h-[54px] items-center gap-2.5 rounded-[14px] border-[1.5px] bg-white px-4 text-base">
-                <span className="font-bold">+225</span>
-                <input
-                  type="tel"
-                  inputMode="tel"
-                  autoComplete="tel-national"
-                  placeholder="07 12 34 56 78"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  className="min-w-0 flex-1 outline-none"
-                />
-              </span>
-            </label>
+            {payErr && <p className="text-[14px] font-bold text-[#C42A1F]">{payErr}</p>}
           </div>
           <FlowFooter bordered>
             <button
               type="button"
               className={btnPrimary}
-              disabled={phone.replace(/\D/g, '').length < 8}
-              onClick={() => setStage('paying')}
+              disabled={paying || !payerReady(payer)}
+              onClick={() => void pay()}
             >
-              Payer {fcfa(plan.priceFcfa)} FCFA
-            </button>
-          </FlowFooter>
-        </>
-      )}
-
-      {/* 2.2 Paiement en attente */}
-      {stage === 'paying' && (
-        <>
-          <Steps step={1} total={5} title="Paiement" onClose={close} />
-          <div className="flex flex-1 flex-col items-center justify-center gap-5 px-7 text-center">
-            <div
-              className="flex h-[120px] w-[120px] animate-spin items-center justify-center rounded-full [animation-duration:2.5s]"
-              style={{ background: 'conic-gradient(#FF5A1F 0 70%, #F0E4D7 70% 100%)' }}
-            >
-              <div className="bg-cream flex h-24 w-24 animate-[spin_2.5s_linear_infinite_reverse] items-center justify-center rounded-full text-center text-sm font-extrabold text-[#07657F]">
-                {walletName}
-              </div>
-            </div>
-            <h1 className={h1Flow}>Confirme sur ton téléphone</h1>
-            <p className="text-ink-soft text-base leading-[1.45]">
-              Ouvre {walletName} et valide le paiement de{' '}
-              <b className="text-ink">{fcfa(plan.priceFcfa)} FCFA</b> pour Reelo.
-            </p>
-            <p className="text-muted font-mono text-[13px]">En attente… {mmss(payLeft)}</p>
-          </div>
-          <FlowFooter>
-            <button
-              type="button"
-              className={`${btnGhost} text-muted`}
-              onClick={() => setStage('plan')}
-            >
-              Annuler
-            </button>
-          </FlowFooter>
-        </>
-      )}
-
-      {/* 2.3 Paiement réussi */}
-      {stage === 'paid' && (
-        <>
-          <Steps step={1} total={5} title="Paiement" onClose={close} />
-          <div className="flex flex-1 flex-col items-center justify-center gap-5 px-7 text-center">
-            <Circle tone="ok">✓</Circle>
-            <h1 className="font-display text-[34px] leading-none font-extrabold tracking-[-0.02em]">
-              Paiement réussi !
-            </h1>
-            <p className="text-ink-soft text-base">Bienvenue dans l’offre {plan.name}.</p>
-            <div className="flex w-full flex-col gap-2.5 rounded-[18px] bg-white p-[18px] text-left text-[15px]">
-              {[
-                ['Offre', plan.name],
-                ['Crédits', `${plan.credits} vidéos`],
-                ['Payé avec', `${walletName} · ${fcfa(plan.priceFcfa)} FCFA`],
-                [
-                  'Renouvellement',
-                  new Date(Date.now() + 30 * 864e5).toLocaleDateString('fr-FR', {
-                    day: 'numeric',
-                    month: 'short',
-                    year: 'numeric',
-                  }),
-                ],
-              ].map(([k, v]) => (
-                <div key={k} className="flex justify-between">
-                  <span className="text-muted">{k}</span>
-                  <b>{v}</b>
-                </div>
-              ))}
-            </div>
-          </div>
-          <FlowFooter>
-            <button type="button" className={btnPrimary} onClick={() => setStage('photo')}>
-              Continuer : ta photo
-            </button>
-          </FlowFooter>
-        </>
-      )}
-
-      {/* 2.4 Paiement échoué */}
-      {stage === 'payfail' && (
-        <>
-          <Steps step={1} total={5} title="Paiement" onClose={close} />
-          <div className="flex flex-1 flex-col items-center justify-center gap-5 px-7 text-center">
-            <Circle tone="ko">!</Circle>
-            <h1 className="font-display text-[34px] leading-none font-extrabold tracking-[-0.02em]">
-              Le paiement n’est pas passé
-            </h1>
-            <p className="text-ink-soft text-base leading-[1.45] text-pretty">
-              Solde insuffisant ou délai dépassé. Rien n’a été débité.
-            </p>
-          </div>
-          <FlowFooter>
-            <button
-              type="button"
-              className={btnPrimary}
-              onClick={() => {
-                router.replace('/double');
-                setStage('paying');
-              }}
-            >
-              Réessayer
-            </button>
-            <button type="button" className={btnOutline} onClick={() => setStage('plan')}>
-              Changer de moyen de paiement
+              {paying ? 'Ouverture du paiement…' : `Payer ${fcfa(plan.priceFcfa)} FCFA`}
             </button>
           </FlowFooter>
         </>
@@ -408,7 +257,7 @@ export function Onboarding() {
             step={2}
             total={5}
             title="Ta photo"
-            onBack={() => setStage('paid')}
+            onBack={hasPlan ? close : () => setStage('plan')}
             onClose={close}
           />
           <div className="flex flex-1 flex-col gap-3.5 px-5 pt-1">

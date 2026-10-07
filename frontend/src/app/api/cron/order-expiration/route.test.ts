@@ -14,6 +14,15 @@ vi.mock('@/lib/server/orders/expire', () => ({
 
 vi.mock('@/lib/server/prisma', () => ({ prisma: {} }));
 
+const calls: string[] = [];
+const reconcileDueOrdersMock = vi.fn(async () => {
+  calls.push('reconcile');
+  return { checked: 2, paid: 1 };
+});
+vi.mock('@/lib/server/payments/chariow/reconcile', () => ({
+  reconcileDueOrders: reconcileDueOrdersMock,
+}));
+
 beforeEach(() => {
   vi.stubEnv('CRON_SECRET', 'test-secret');
   expirePendingOrdersMock.mockReset();
@@ -56,6 +65,24 @@ describe('POST /api/cron/order-expiration (CRON-04, CRON-06)', () => {
     const { POST } = await import('./route');
     const res = await POST(makeReq('order-expiration'));
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, processed: 5 });
+    expect(await res.json()).toEqual({
+      ok: true,
+      processed: 5,
+      reconciled: { checked: 0, paid: 0 },
+    });
+    expect(reconcileDueOrdersMock).not.toHaveBeenCalled(); // Chariow not configured
+  });
+
+  it('re-reads Chariow BEFORE expiring pending orders (late payments get credited)', async () => {
+    vi.stubEnv('CHARIOW_API_KEY', 'k');
+    calls.length = 0;
+    expirePendingOrdersMock.mockImplementationOnce(async () => {
+      calls.push('expire');
+      return { expired: 0 };
+    });
+    const { POST } = await import('./route');
+    const res = await POST(makeReq('order-expiration'));
+    expect(await res.json()).toMatchObject({ reconciled: { checked: 2, paid: 1 } });
+    expect(calls).toEqual(['reconcile', 'expire']);
   });
 });

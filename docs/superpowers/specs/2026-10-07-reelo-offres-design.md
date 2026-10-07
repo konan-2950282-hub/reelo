@@ -33,6 +33,13 @@ PRD source : https://claude.ai/artifact/U1Dpa9UjuhPwvRbBcHfBBY
 - Routes : `GET /api/credits` ; `GET|POST /api/admin/users/[id]/credits` (ajout de crédits ou d'offre, raison obligatoire, journal d'audit).
 - Vérification réelle : `frontend/scripts/verify-credits.ts` (10 dépenses simultanées → jamais de double dépense).
 
+## Paiement (étape 4) : Chariow
+
+- Prestataire : **Chariow** (page de paiement hébergée : Wave, Orange Money, MTN, Moov, carte), un seul compte plateforme. Bictorys abandonné (code du kit laissé inactif).
+- Chariow débite le prix de **son** produit : 5 produits à créer, au prix exact (Mini 5 500, Créateur 10 000, Pro 18 000, Recharge 1 = 2 000, Recharge 3 = 6 000). Si un prix diffère, le paiement est refusé avant de partir chez Chariow.
+- Commandes dans la table `Order` (provider `chariow`). Crédit uniquement après relecture de la vente chez Chariow (`GET /sales/{id}`) : par la page `/paiement/retour` (toutes les 3 s), le webhook et le cron `order-expiration` (5 min, relit aussi les échecs pendant 14 jours). Montant différent de plus de 5 % → statut `REVIEW`, rien n'est crédité.
+- Doc complète : skill `.claude/skills/chariow-integration`.
+
 ## Grille
 
 | | Mini | Créateur (mis en avant) | Pro |
@@ -86,7 +93,7 @@ L'avatar n'apparaît que sur ~10 s par vidéo (début + fin), le reste en textes
 | **Total** | **≈ 265 FCFA** |
 
 - Coût réaliste retenu (corrections incluses) : **≈ 350 FCFA / vidéo**. Pire cas : ≈ 600 FCFA.
-- Frais de paiement : ≈ 2,5 % (Bictorys ne publie pas ses tarifs — à confirmer).
+- Frais de paiement : à confirmer auprès de Chariow (estimation ≈ 2,5 à 4 %).
 - Marge réaliste : ≈ 75 à 80 % sur chaque offre.
 - Charges fixes de départ : ≈ 25 000 à 27 500 FCFA / mois (ElevenLabs Creator ≈ 12 800, Vercel Pro ≈ 11 700 ; Neon, Cloudinary, Remotion gratuits au départ — Remotion gratuit jusqu'à 3 personnes).
 
@@ -104,7 +111,7 @@ L'avatar n'apparaît que sur ~10 s par vidéo (début + fin), le reste en textes
 
 ## À vérifier
 
-- Frais réels Bictorys, et obligation d'avoir une société enregistrée (KYC).
+- Frais réels Chariow par opérateur, et conditions d'ouverture du compte (KYC).
 - Coût du dépôt de marque OAPI.
 - Prix de transcription (sous-titres auto).
 - Qualité des avatars sur visages africains et en français (test avant lancement).

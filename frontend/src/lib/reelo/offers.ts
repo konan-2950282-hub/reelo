@@ -134,6 +134,41 @@ export function planById(id: PlanId): Plan {
   return p;
 }
 
+/**
+ * What can be bought. Chariow charges the price of ITS product (no custom
+ * amount), so each item maps to one Chariow product whose price must match
+ * `priceFcfa` — checkout refuses to start if it doesn't.
+ */
+export const RECHARGE_PACKS = [1, 3] as const;
+export type RechargePack = (typeof RECHARGE_PACKS)[number];
+export type PurchaseItemId = PlanId | `recharge-${RechargePack}`;
+
+export interface PurchaseItem {
+  id: PurchaseItemId;
+  label: string;
+  priceFcfa: number;
+  grant: { kind: 'plan'; planId: PlanId } | { kind: 'recharge'; credits: RechargePack };
+}
+
+export const PURCHASE_ITEMS: readonly PurchaseItem[] = [
+  ...PLANS.map((p) => ({
+    id: p.id,
+    label: `Offre ${p.name}`,
+    priceFcfa: p.priceFcfa,
+    grant: { kind: 'plan' as const, planId: p.id },
+  })),
+  ...RECHARGE_PACKS.map((n) => ({
+    id: `recharge-${n}` as const,
+    label: `Recharge ${n} crédit${n > 1 ? 's' : ''}`,
+    priceFcfa: n * RECHARGE_PRICE_FCFA,
+    grant: { kind: 'recharge' as const, credits: n },
+  })),
+];
+
+export function purchaseItem(id: string): PurchaseItem | null {
+  return PURCHASE_ITEMS.find((i) => i.id === id) ?? null;
+}
+
 export const COMPARISON_ROWS: [label: string, mini: string, createur: string, pro: string][] = [
   ['Vidéos avec ton double', '3', '6', '12'],
   ['Script écrit par l’IA', 'Oui', 'Oui', 'Oui'],
@@ -151,4 +186,14 @@ export const COMPARISON_ROWS: [label: string, mini: string, createur: string, pr
 /** "5 500" — French thousands separator, no currency suffix. */
 export function fcfa(amount: number): string {
   return amount.toLocaleString('fr-FR').replace(/\s/g, ' ');
+}
+
+/** One line of the payment history (GET /api/payments). */
+export interface PaymentRow {
+  id: string;
+  label: string;
+  amount: number;
+  currency: string;
+  status: 'PAID' | 'PENDING' | 'FAILED';
+  createdAt: string;
 }

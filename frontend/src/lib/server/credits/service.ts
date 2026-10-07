@@ -26,7 +26,8 @@ export const CREDIT_TX_OPTIONS = {
 };
 const MAX_ATTEMPTS = 4;
 
-async function inTx<T>(prisma: PrismaClient, fn: (tx: TxClient) => Promise<T>): Promise<T> {
+/** Credit-safe transaction runner (Serializable + P2034 retry). */
+export async function inTx<T>(prisma: PrismaClient, fn: (tx: TxClient) => Promise<T>): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
       return await prisma.$transaction(fn, CREDIT_TX_OPTIONS);

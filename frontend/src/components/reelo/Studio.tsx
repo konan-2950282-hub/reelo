@@ -11,7 +11,15 @@ import { useToast } from '@/contexts/ToastContext';
 import { Steps } from './Steps';
 import { Thumb } from './Thumb';
 import { FlowFooter, FlowFrame, Lock, Segmented, Sheet, btnGhost, btnPrimary, h1Flow } from './ui';
-import { RECHARGE_PRICE_FCFA, fcfa, type VideoModel } from '@/lib/reelo/offers';
+import { PayPanel } from './Pay';
+import {
+  RECHARGE_PACKS,
+  RECHARGE_PRICE_FCFA,
+  fcfa,
+  type RechargePack,
+  type VideoModel,
+} from '@/lib/reelo/offers';
+import type { PayFrom } from '@/lib/reelo/pay';
 import { useCredits } from '@/lib/reelo/useCredits';
 
 type Stage = 'model' | 'text' | 'preview' | 'generating' | 'ready' | 'failed';
@@ -637,7 +645,7 @@ export function Studio() {
         <p className="text-ink-soft text-[15px] leading-[1.4]">
           Ton aperçu est gardé. Recharge pour générer ta vidéo.
         </p>
-        <RechargeChoices />
+        <RechargeChoices from="studio" />
         <button
           type="button"
           className={btnGhost}
@@ -650,12 +658,14 @@ export function Studio() {
   );
 }
 
-export function RechargeChoices() {
-  const [qty, setQty] = useState(1);
-  const { toast } = useToast();
+export function RechargeChoices({ from }: { from: PayFrom }) {
+  const [qty, setQty] = useState<RechargePack>(1);
+  const [paying, setPaying] = useState(false);
+  if (paying)
+    return <PayPanel item={`recharge-${qty}`} from={from} onBack={() => setPaying(false)} />;
   return (
     <>
-      {[1, 3].map((n) => (
+      {RECHARGE_PACKS.map((n) => (
         <button
           key={n}
           type="button"
@@ -675,13 +685,7 @@ export function RechargeChoices() {
           <span className="text-base font-extrabold">{fcfa(n * RECHARGE_PRICE_FCFA)} FCFA</span>
         </button>
       ))}
-      <button
-        type="button"
-        className={btnPrimary}
-        onClick={() =>
-          toast('Le paiement mobile money arrive à l’étape « crédits et paiement ».', 'info')
-        }
-      >
+      <button type="button" className={btnPrimary} onClick={() => setPaying(true)}>
         Recharger {fcfa(qty * RECHARGE_PRICE_FCFA)} FCFA
       </button>
     </>
