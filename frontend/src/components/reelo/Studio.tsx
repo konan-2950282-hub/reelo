@@ -6,7 +6,7 @@
 // (GET /api/credits); the generation itself is still simulated and does not
 // spend credits yet. Preview the failure screen with ?etat=echec (4.9).
 import { useEffect, useRef, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import { useToast } from '@/contexts/ToastContext';
 import { Steps } from './Steps';
 import { Thumb } from './Thumb';
@@ -23,6 +23,8 @@ import {
 import type { PayFrom } from '@/lib/reelo/pay';
 import { useCredits } from '@/lib/reelo/useCredits';
 import { writeScript } from '@/lib/reelo/scripts';
+import { fetchVideo, orderVideo, VideoError, type VideoView } from '@/lib/reelo/videos';
+import { doubleError, uploadPrivate } from '@/lib/reelo/double';
 
 type Stage = 'model' | 'text' | 'preview' | 'generating' | 'ready' | 'failed';
 type TextMode = 'write' | 'ai' | 'audio';
@@ -65,10 +67,8 @@ function ProgressRing({ value }: { value: number }) {
 
 export function Studio() {
   const router = useRouter();
-  const params = useSearchParams();
   const { toast } = useToast();
-  const { summary, total: credits } = useCredits();
-  const willFail = params.get('etat') === 'echec';
+  const { summary, total: credits, refresh: refreshCredits } = useCredits();
   const allowed: readonly VideoModel[] = summary?.rules.models ?? ['pub', 'astuce'];
   const maxS = summary?.rules.maxSeconds ?? 30;
 
@@ -83,11 +83,19 @@ export function Studio() {
   const [aiEditing, setAiEditing] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
-  const [audio, setAudio] = useState<{ name: string; url: string; dur: string } | null>(null);
+  const [audio, setAudio] = useState<{
+    name: string;
+    url: string;
+    dur: string;
+    blob: Blob;
+  } | null>(null);
   const [recording, setRecording] = useState(false);
   const [music, setMusic] = useState(0);
   const [noCredits, setNoCredits] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [videoId, setVideoId] = useState<string | null>(null);
+  const [video, setVideo] = useState<VideoView | null>(null);
+  const [genError, setGenError] = useState<string | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -121,28 +129,52 @@ export function Studio() {
   const scriptText = mode === 'ai' ? aiScript : text;
   const seconds = estimateSeconds(scriptText);
 
-  // Simulated generation.
+  // Follow the real generation: poll the video, animate the ring meanwhile.
   useEffect(() => {
-    if (stage !== 'generating') return;
-    setProgress(0);
-    const t = setInterval(() => {
-      setProgress((p) => {
-        const next = p + 2.5;
-        if (willFail && next >= 55) {
-          clearInterval(t);
-          setStage('failed');
-          return p;
+    if (stage !== 'generating' || !videoId) return;
+    let stop = false;
+    const started = Date.now();
+    let faceAt: number | null = null;
+    const tick = setInterval(() => {
+      const t = (Date.now() - started) / 1000;
+      setProgress((p) =>
+        Math.max(
+          p,
+          faceAt === null
+            ? Math.min(30, 5 + t * 2)
+            : Math.min(92, 35 + (Date.now() - faceAt) / 2000),
+        ),
+      );
+    }, 500);
+    async function poll() {
+      while (!stop) {
+        try {
+          const v = await fetchVideo(videoId as string);
+          setVideo(v);
+          if (v.step === 'face' && faceAt === null) faceAt = Date.now();
+          if (v.status === 'READY') {
+            setProgress(100);
+            setStage('ready');
+            return;
+          }
+          if (v.status === 'FAILED') {
+            setGenError(null);
+            setStage('failed');
+            void refreshCredits();
+            return;
+          }
+        } catch {
+          // network hiccup: keep polling
         }
-        if (next >= 100) {
-          clearInterval(t);
-          setStage('ready');
-          return 100;
-        }
-        return next;
-      });
-    }, 150);
-    return () => clearInterval(t);
-  }, [stage, willFail]);
+        await new Promise((r) => setTimeout(r, 5000));
+      }
+    }
+    void poll();
+    return () => {
+      stop = true;
+      clearInterval(tick);
+    };
+  }, [stage, videoId, refreshCredits]);
 
   const close = () => router.push('/app');
 
@@ -163,6 +195,7 @@ export function Studio() {
         const blob = new Blob(chunks, { type: rec.mimeType });
         setAudio({
           name: 'mon-audio.webm',
+          blob,
           url: URL.createObjectURL(blob),
           dur: `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`,
         });
@@ -185,6 +218,7 @@ export function Studio() {
       const s = Math.round(el.duration || 0);
       setAudio({
         name: f.name,
+        blob: f,
         url,
         dur: `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`,
       });
@@ -195,12 +229,36 @@ export function Studio() {
     mode === 'audio' ? !!audio : mode === 'ai' ? !!aiScript : text.trim().length > 0;
   const tooLong = mode !== 'audio' && seconds > maxS;
 
-  function generate() {
+  async function generate() {
     if (credits <= 0) {
       setNoCredits(true);
       return;
     }
+    setVideo(null);
+    setVideoId(null);
+    setGenError(null);
+    setProgress(0);
     setStage('generating');
+    try {
+      const id =
+        mode === 'audio' && audio
+          ? await orderVideo({
+              template: chosen.id,
+              clipId: await uploadPrivate('clip', audio.blob),
+            })
+          : await orderVideo({ template: chosen.id, script: scriptText });
+      void refreshCredits();
+      setVideoId(id);
+    } catch (e) {
+      if (e instanceof VideoError && e.code === 'INSUFFICIENT_CREDITS') {
+        setStage('preview');
+        setNoCredits(true);
+        return;
+      }
+      // Nothing was ordered, so no credit was spent.
+      setGenError(e instanceof VideoError ? e.message : doubleError(e));
+      setStage('failed');
+    }
   }
 
   async function share(target: 'whatsapp' | 'tiktok' | 'instagram') {
@@ -214,9 +272,9 @@ export function Studio() {
   // ───────── Generating (4.6) ─────────
   if (stage === 'generating') {
     const steps = [
-      { l: 'Ta voix', done: progress >= 35, active: progress < 35 },
-      { l: 'Ton visage', done: progress >= 75, active: progress >= 35 && progress < 75 },
-      { l: 'Montage et sous-titres', done: progress >= 100, active: progress >= 75 },
+      { l: 'Ta voix', done: video?.step === 'face', active: video?.step !== 'face' },
+      { l: 'Ton visage qui parle', done: false, active: video?.step === 'face' },
+      { l: 'Finitions', done: false, active: false },
     ];
     return (
       <FlowFrame dark>
@@ -276,19 +334,12 @@ export function Studio() {
             Oups, ta vidéo n’a pas marché
           </h1>
           <p className="text-ink-soft text-base leading-[1.45]">
-            Ton crédit t’a été rendu. Ton texte est gardé, tu peux relancer.
+            {genError ?? 'Ton crédit t’a été rendu. Ton texte est gardé, tu peux relancer.'}
           </p>
         </div>
         <FlowFooter>
-          <button
-            type="button"
-            className={btnPrimary}
-            onClick={() => {
-              router.replace('/studio');
-              setStage('generating');
-            }}
-          >
-            Relancer
+          <button type="button" className={btnPrimary} onClick={() => setStage('preview')}>
+            Réessayer
           </button>
           <a href="https://wa.me/" className={btnGhost}>
             Contacter le support
@@ -618,7 +669,7 @@ export function Studio() {
             </div>
           </div>
           <FlowFooter bordered>
-            <button type="button" className={btnPrimary} onClick={generate}>
+            <button type="button" className={btnPrimary} onClick={() => void generate()}>
               Générer — 1 crédit
             </button>
             <p className="text-muted text-center text-[13px]">
@@ -632,17 +683,19 @@ export function Studio() {
         <>
           <Steps step={5} total={5} title="Prête !" onClose={close} />
           <div className="flex flex-1 flex-col gap-3 px-5">
-            <div className="relative w-[220px] self-center">
-              <Thumb
-                tone={4}
-                who="ta vidéo · avec ton double"
-                caption={(scriptText || 'Ta vidéo').split(/[.!?]/)[0]?.slice(0, 40) ?? ''}
-                dur={`0:${String(mode === 'audio' ? 26 : seconds).padStart(2, '0')}`}
+            {video?.videoUrl ? (
+              <video
+                src={video.videoUrl}
+                poster={video.posterUrl ?? undefined}
+                controls
+                playsInline
+                className="bg-ink aspect-[9/16] w-[220px] self-center rounded-[22px] object-cover"
               />
-              <span className="absolute top-1/2 left-1/2 -mt-[30px] -ml-[30px] flex h-[60px] w-[60px] items-center justify-center rounded-full bg-[rgba(255,90,31,.95)]">
-                <span className="ml-[5px] h-0 w-0 border-y-12 border-l-20 border-y-transparent border-l-white" />
-              </span>
-            </div>
+            ) : (
+              <div className="w-[220px] self-center">
+                <Thumb tone={4} who="ta vidéo · avec ton double" caption="Ta vidéo" />
+              </div>
+            )}
             <div className="rounded-[14px] bg-[#FFF0C7] px-3.5 py-2.5 text-[13px] leading-[1.35] font-semibold">
               Active l’étiquette « contenu IA » quand tu publies.
             </div>
@@ -671,18 +724,13 @@ export function Studio() {
             </div>
           </div>
           <FlowFooter>
-            <button
-              type="button"
-              className={btnPrimary}
-              onClick={() =>
-                toast('Le téléchargement arrive avec la vraie génération vidéo.', 'info')
-              }
-            >
-              Télécharger
-            </button>
-            <button type="button" className={btnGhost} onClick={() => setStage('text')}>
-              Corriger{' '}
-              <span className="text-muted ml-1.5 font-medium">· 1 correction restante</span>
+            {video?.videoUrl && (
+              <a href={video.videoUrl} download className={btnPrimary}>
+                Télécharger
+              </a>
+            )}
+            <button type="button" className={btnGhost} onClick={() => router.push('/videos')}>
+              Voir mes vidéos
             </button>
           </FlowFooter>
         </>

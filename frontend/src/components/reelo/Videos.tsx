@@ -1,27 +1,33 @@
 'use client';
 
 // Page 5 — Mes vidéos (design 5.1 grille, 5.2 actions, 5.3 supprimer, 5.4 vide).
-// Preview the empty state with ?etat=vide.
-import { useState } from 'react';
+// Real videos from GET /api/videos; refreshes while some are being made.
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
 import { useToast } from '@/contexts/ToastContext';
+import { useApi } from '@/lib/useApi';
+import { frDate } from '@/lib/reelo/useCredits';
+import { removeVideo, type VideoView } from '@/lib/reelo/videos';
 import { Thumb } from './Thumb';
 import { Sheet, btnPrimary } from './ui';
-import { DEMO_VIDEOS, type DemoVideo } from '@/lib/reelo/demo';
 
 type Filter = 'all' | 'processing' | 'ready';
 
-const EXTRA: DemoVideo = {
-  id: 'v6',
-  title: 'Livraison',
-  type: 'Pub produit',
-  tone: 0,
-  caption: 'Livraison gratuite',
-  status: 'ready',
-  dur: '0:19',
-  createdAt: '25 sept.',
+const TEMPLATE: Record<VideoView['template'], { l: string; tone: number }> = {
+  pub: { l: 'Pub produit', tone: 1 },
+  astuce: { l: 'Astuce', tone: 3 },
+  annonce: { l: 'Annonce', tone: 4 },
+  presentation: { l: 'Présentation', tone: 2 },
+  temoignage: { l: 'Témoignage', tone: 5 },
 };
+
+const STATUS = { PROCESSING: 'processing', READY: 'ready', FAILED: 'failed' } as const;
+
+function dur(s: number | null): string {
+  if (!s) return '';
+  const r = Math.round(s);
+  return `${Math.floor(r / 60)}:${String(r % 60).padStart(2, '0')}`;
+}
 
 function Empty() {
   return (
@@ -46,32 +52,72 @@ function Empty() {
 }
 
 export function Videos() {
-  const params = useSearchParams();
   const { toast } = useToast();
-  const [videos, setVideos] = useState<DemoVideo[]>(
-    params.get('etat') === 'vide' ? [] : [...DEMO_VIDEOS, EXTRA],
-  );
+  const { data, loading, refresh } = useApi<{ items: VideoView[] }>('/api/videos', {
+    staleTime: 5_000,
+  });
+  const videos = data?.items ?? [];
   const [filter, setFilter] = useState<Filter>('all');
-  const [active, setActive] = useState<DemoVideo | null>(null);
-  const [confirm, setConfirm] = useState<DemoVideo | null>(null);
+  const [active, setActive] = useState<VideoView | null>(null);
+  const [confirm, setConfirm] = useState<VideoView | null>(null);
+  const [playing, setPlaying] = useState<VideoView | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  // While a video is being made, refresh every 10 s.
+  const making = videos.some((v) => v.status === 'PROCESSING');
+  useEffect(() => {
+    if (!making) return;
+    const t = setInterval(() => void refresh(), 10_000);
+    return () => clearInterval(t);
+  }, [making, refresh]);
 
   const filters: { k: Filter; l: string; n: number }[] = [
     { k: 'all', l: 'Toutes', n: videos.length },
-    { k: 'processing', l: 'En cours', n: videos.filter((v) => v.status === 'processing').length },
-    { k: 'ready', l: 'Prêtes', n: videos.filter((v) => v.status === 'ready').length },
+    { k: 'processing', l: 'En cours', n: videos.filter((v) => v.status === 'PROCESSING').length },
+    { k: 'ready', l: 'Prêtes', n: videos.filter((v) => v.status === 'READY').length },
   ];
-  const shown = filter === 'all' ? videos : videos.filter((v) => v.status === filter);
+  const shown = filter === 'all' ? videos : videos.filter((v) => STATUS[v.status] === filter);
 
-  const soon = () => toast('Disponible avec la vraie génération vidéo.', 'info');
+  async function share(v: VideoView) {
+    if (!v.videoUrl) return;
+    // Phones can share the file itself (WhatsApp, TikTok…); else fall back to a link.
+    try {
+      const blob = await (await fetch(v.videoUrl)).blob();
+      const file = new File([blob], 'reelo.mp4', { type: blob.type || 'video/mp4' });
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file], title: v.title });
+        return;
+      }
+    } catch {
+      // fall through
+    }
+    toast('Télécharge la vidéo puis publie-la depuis ton application.', 'info');
+  }
+
   const actions = [
-    { l: 'Lire', i: '▶', bg: 'bg-peach', c: 'text-ink', on: soon },
-    { l: 'Télécharger', i: '↓', bg: 'bg-sand', c: 'text-ink', on: soon },
+    {
+      l: 'Lire',
+      i: '▶',
+      bg: 'bg-peach',
+      c: 'text-ink',
+      on: () => {
+        setPlaying(active);
+        setActive(null);
+      },
+    },
+    {
+      l: 'Télécharger',
+      i: '↓',
+      bg: 'bg-sand',
+      c: 'text-ink',
+      on: () => active?.videoUrl && window.open(active.videoUrl, '_blank'),
+    },
     {
       l: 'Partager',
       i: '↗',
       bg: 'bg-sand',
       c: 'text-ink',
-      on: () => window.open(`https://wa.me/?text=${encodeURIComponent('Ma vidéo Reelo')}`),
+      on: () => active && void share(active),
     },
     {
       l: 'Supprimer',
@@ -90,7 +136,9 @@ export function Videos() {
       <h1 className="font-display text-[32px] font-extrabold tracking-[-0.02em] lg:text-[40px] lg:tracking-[-0.03em]">
         Mes vidéos
       </h1>
-      {videos.length === 0 ? (
+      {loading && !data ? (
+        <p className="text-muted text-sm">Chargement…</p>
+      ) : videos.length === 0 ? (
         <Empty />
       ) : (
         <>
@@ -116,17 +164,20 @@ export function Videos() {
               <div key={v.id} className="flex flex-col gap-2">
                 <button type="button" onClick={() => setActive(v)} aria-label={v.title}>
                   <Thumb
-                    tone={v.tone}
-                    who={v.type.toLowerCase()}
-                    caption={v.caption}
-                    status={v.status}
-                    dur={v.dur}
+                    tone={TEMPLATE[v.template].tone}
+                    who={TEMPLATE[v.template].l.toLowerCase()}
+                    caption={v.title}
+                    status={STATUS[v.status]}
+                    dur={dur(v.durationS)}
+                    src={v.posterUrl}
                   />
                 </button>
                 <div className="flex items-center justify-between">
                   <div className="flex flex-col gap-px">
                     <span className="text-sm font-bold">{v.title}</span>
-                    <span className="text-muted-2 text-xs">{v.createdAt}</span>
+                    <span className="text-muted-2 text-xs">
+                      {v.status === 'FAILED' ? 'Échec · crédit rendu' : frDate(v.createdAt)}
+                    </span>
                   </div>
                   <button
                     type="button"
@@ -149,13 +200,19 @@ export function Videos() {
           <div className="flex flex-col gap-1.5">
             <div className="border-line flex items-center gap-3.5 border-b pb-3">
               <div className="w-12">
-                <Thumb size="sm" tone={active.tone} who="" />
+                <Thumb
+                  size="sm"
+                  tone={TEMPLATE[active.template].tone}
+                  who=""
+                  src={active.posterUrl}
+                />
               </div>
               <div className="flex flex-col gap-0.5">
                 <span className="text-[17px] font-extrabold">{active.title}</span>
                 <span className="text-muted text-[13px]">
-                  {active.type}
-                  {active.dur && ` · ${active.dur}`} · {active.createdAt}
+                  {TEMPLATE[active.template].l}
+                  {active.durationS ? ` · ${dur(active.durationS)}` : ''} ·{' '}
+                  {frDate(active.createdAt)}
                 </span>
               </div>
             </div>
@@ -164,7 +221,7 @@ export function Videos() {
                 key={a.l}
                 type="button"
                 onClick={a.on}
-                disabled={a.l !== 'Supprimer' && active.status !== 'ready'}
+                disabled={a.l !== 'Supprimer' && active.status !== 'READY'}
                 className={`flex h-14 items-center gap-3.5 text-[17px] font-bold disabled:opacity-40 ${a.c}`}
               >
                 <span
@@ -176,6 +233,20 @@ export function Videos() {
               </button>
             ))}
           </div>
+        )}
+      </Sheet>
+
+      {/* Lecture */}
+      <Sheet open={!!playing} onClose={() => setPlaying(null)}>
+        {playing?.videoUrl && (
+          <video
+            src={playing.videoUrl}
+            poster={playing.posterUrl ?? undefined}
+            controls
+            autoPlay
+            playsInline
+            className="bg-ink aspect-[9/16] max-h-[70dvh] self-center rounded-[22px] object-contain"
+          />
         )}
       </Sheet>
 
@@ -194,18 +265,29 @@ export function Videos() {
               Supprimer cette vidéo ?
             </h2>
             <p className="text-ink-soft text-[15px] leading-[1.4]">
-              Elle sera effacée pour de bon. Ton crédit ne sera pas rendu.
+              {confirm.status === 'PROCESSING'
+                ? 'Elle est en cours de création. Elle sera effacée et ton crédit ne sera pas rendu.'
+                : 'Elle sera effacée pour de bon. Ton crédit ne sera pas rendu.'}
             </p>
             <button
               type="button"
-              onClick={() => {
-                setVideos((vs) => vs.filter((v) => v.id !== confirm.id));
-                setConfirm(null);
-                toast('Vidéo supprimée.');
+              disabled={deleting}
+              onClick={async () => {
+                setDeleting(true);
+                try {
+                  await removeVideo(confirm.id);
+                  setConfirm(null);
+                  await refresh();
+                  toast('Vidéo supprimée.');
+                } catch (e) {
+                  toast((e as Error).message, 'error');
+                } finally {
+                  setDeleting(false);
+                }
               }}
-              className="bg-fail mt-2 flex h-[54px] items-center justify-center rounded-full text-[17px] font-bold text-white"
+              className="bg-fail mt-2 flex h-[54px] items-center justify-center rounded-full text-[17px] font-bold text-white disabled:opacity-60"
             >
-              Supprimer
+              {deleting ? 'Suppression…' : 'Supprimer'}
             </button>
             <button
               type="button"

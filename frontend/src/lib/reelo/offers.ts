@@ -81,6 +81,12 @@ export interface PlanRules {
   priority: boolean;
 }
 
+export function isVideoModel(v: unknown): v is VideoModel {
+  return (
+    v === 'pub' || v === 'astuce' || v === 'annonce' || v === 'presentation' || v === 'temoignage'
+  );
+}
+
 const ALL_MODELS: readonly VideoModel[] = [
   'pub',
   'astuce',

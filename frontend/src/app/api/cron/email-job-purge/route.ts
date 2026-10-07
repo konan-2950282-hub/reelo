@@ -55,3 +55,6 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     );
   });
 }
+
+// Vercel Cron calls GET; POST stays for the local dev-cron script.
+export const GET = POST;

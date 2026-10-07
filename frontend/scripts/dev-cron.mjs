@@ -4,7 +4,7 @@
 // Usage (second terminal): pnpm dev:cron
 const BASE = process.env.SMOKE_BASE_URL || 'http://localhost:3000';
 const SECRET = process.env.CRON_SECRET;
-const ROUTES = ['/api/cron/outbox-drain', '/api/cron/email-queue-drain'];
+const ROUTES = ['/api/cron/outbox-drain', '/api/cron/email-queue-drain', '/api/cron/video-jobs'];
 const EVERY_MS = 5000;
 // Chariow payment catch-up + expiry (every 5 min in prod).
 const SLOW_ROUTES = ['/api/cron/order-expiration'];

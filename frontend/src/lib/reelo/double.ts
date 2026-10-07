@@ -43,8 +43,8 @@ const EXT: Record<string, string> = {
   'audio/wav': 'wav',
 };
 
-/** Upload one file privately and attach it to the user's double. */
-export async function uploadDoubleMedia(kind: DoubleMediaKind, file: Blob): Promise<void> {
+/** Upload one file privately (server-signed, straight to Cloudinary); returns its id. */
+export async function uploadPrivate(kind: DoubleMediaKind | 'clip', file: Blob): Promise<string> {
   const signed = await api<{ uploadUrl: string; fields: Record<string, string> }>(
     '/api/double/upload',
     { method: 'POST', body: { kind } },
@@ -69,7 +69,13 @@ export async function uploadDoubleMedia(kind: DoubleMediaKind, file: Blob): Prom
     // Cloudinary refuses formats outside allowed_formats with a 400.
     throw new Error(/format/i.test(json.error?.message ?? '') ? 'BAD_FORMAT' : 'NOT_FOUND');
   }
-  await api('/api/double/media', { method: 'POST', body: { kind, publicId: json.public_id } });
+  return json.public_id;
+}
+
+/** Upload one file privately and attach it to the user's double. */
+export async function uploadDoubleMedia(kind: DoubleMediaKind, file: Blob): Promise<void> {
+  const publicId = await uploadPrivate(kind, file);
+  await api('/api/double/media', { method: 'POST', body: { kind, publicId } });
 }
 
 export async function submitDouble(): Promise<void> {

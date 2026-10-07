@@ -12,6 +12,8 @@ import { randomUUID } from 'node:crypto';
 import { getCloudinary } from '@/lib/server/upload/cloudinary-client';
 
 export type DoubleMediaKind = 'photo' | 'voice' | 'selfie';
+/** `clip` = the user's own audio for one video ("Mon audio" in the Studio). */
+export type MediaKind = DoubleMediaKind | 'clip';
 type ResourceType = 'image' | 'video'; // Cloudinary files audio under "video"
 
 interface KindRule {
@@ -22,7 +24,7 @@ interface KindRule {
   maxSeconds?: number;
 }
 
-export const MEDIA_RULES: Record<DoubleMediaKind, KindRule> = {
+export const MEDIA_RULES: Record<MediaKind, KindRule> = {
   photo: {
     resourceType: 'image',
     formats: ['jpg', 'png', 'webp', 'heic', 'heif'],
@@ -43,12 +45,20 @@ export const MEDIA_RULES: Record<DoubleMediaKind, KindRule> = {
     minSeconds: 2,
     maxSeconds: 30,
   },
+  clip: {
+    resourceType: 'video',
+    formats: ['webm', 'ogg', 'opus', 'mp3', 'm4a', 'mp4', 'aac', 'wav'],
+    maxBytes: 30 * 1024 * 1024,
+    minSeconds: 2,
+    // Longest plan is 90 s; the per-plan cap is checked when the video is ordered.
+    maxSeconds: 95,
+  },
 };
 
 const DELIVERY_TYPE = 'authenticated';
 export const URL_TTL_S = 3600;
 
-export function mediaPrefix(userId: string, kind: DoubleMediaKind): string {
+export function mediaPrefix(userId: string, kind: MediaKind): string {
   return `reelo/doubles/${userId}/${kind}-`;
 }
 
@@ -57,7 +67,7 @@ export interface SignedUpload {
   fields: Record<string, string>;
 }
 
-export function signUpload(userId: string, kind: DoubleMediaKind): SignedUpload {
+export function signUpload(userId: string, kind: MediaKind): SignedUpload {
   const cld = getCloudinary();
   const { cloud_name: cloudName, api_key: apiKey, api_secret: apiSecret } = cld.config();
   const rule = MEDIA_RULES[kind];
@@ -81,10 +91,7 @@ export type InspectResult =
   | { ok: false; problem: MediaProblem };
 
 /** Re-read an uploaded asset from Cloudinary and check it against the rules. */
-export async function inspectUpload(
-  kind: DoubleMediaKind,
-  publicId: string,
-): Promise<InspectResult> {
+export async function inspectUpload(kind: MediaKind, publicId: string): Promise<InspectResult> {
   const cld = getCloudinary();
   const rule = MEDIA_RULES[kind];
   let res: { format?: string; bytes?: number; duration?: number };
@@ -112,7 +119,7 @@ export async function inspectUpload(
 }
 
 /** Best-effort delete; returns false when Cloudinary refused. */
-export async function deleteMedia(kind: DoubleMediaKind, publicIds: string[]): Promise<boolean> {
+export async function deleteMedia(kind: MediaKind, publicIds: string[]): Promise<boolean> {
   if (publicIds.length === 0) return true;
   try {
     await getCloudinary().api.delete_resources(publicIds, {
@@ -127,7 +134,7 @@ export async function deleteMedia(kind: DoubleMediaKind, publicIds: string[]): P
 }
 
 /** Short-lived URL to view/listen to a private asset (HEIC photos come back as JPEG). */
-export function signedMediaUrl(kind: DoubleMediaKind, publicId: string, format: string): string {
+export function signedMediaUrl(kind: MediaKind, publicId: string, format: string): string {
   const out = kind === 'photo' && /^hei[cf]$/.test(format) ? 'jpg' : format;
   return getCloudinary().utils.private_download_url(publicId, out, {
     resource_type: MEDIA_RULES[kind].resourceType,

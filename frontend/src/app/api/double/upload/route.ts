@@ -12,7 +12,8 @@ import { makeRequestContext, withRequestContext } from '@/lib/server/observabili
 import { signUpload } from '@/lib/server/double/media';
 import { StorageNotConfiguredError } from '@/lib/server/upload/cloudinary-client';
 
-const Body = z.object({ kind: z.enum(['photo', 'voice', 'selfie']) });
+// `clip` = the user's own audio for a video (not attached to the double).
+const Body = z.object({ kind: z.enum(['photo', 'voice', 'selfie', 'clip']) });
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
   const ctx = makeRequestContext(req.headers);
