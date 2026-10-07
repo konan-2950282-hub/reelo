@@ -76,6 +76,12 @@ function configureOnce(): void {
   _configured = true;
 }
 
+/** Configured Cloudinary SDK (throws StorageNotConfiguredError). */
+export function getCloudinary(): typeof cloudinary {
+  configureOnce();
+  return cloudinary;
+}
+
 /**
  * Upload a buffer to Cloudinary. Streams the bytes via `upload_stream` and
  * resolves with the public_id + secure_url. Throws `StorageNotConfiguredError`

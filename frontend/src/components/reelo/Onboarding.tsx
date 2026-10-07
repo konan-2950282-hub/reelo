@@ -3,8 +3,9 @@
 // Page 2 — Création du double (design 2.1 → 2.9).
 // 2.1 pays through Chariow (hosted page); 2.2–2.4 live on /paiement/retour,
 // which sends the user back here with ?etape=photo. Users who already have
-// an active pass start at the photo. Double creation is still simulated.
-// Photo brightness (2.6) and voice recording (2.7) are real, in-browser.
+// an active pass start at the photo. Photo, voice and selfie are uploaded
+// privately to Cloudinary at each "Continuer"; cloning itself (HeyGen /
+// ElevenLabs) isn't wired yet, so the last screen says "en préparation".
 import { useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
@@ -17,6 +18,13 @@ import { PLANS, fcfa, type PlanId } from '@/lib/reelo/offers';
 import { firstNameFromEmail } from '@/lib/reelo/demo';
 import { payerReady, startPayment } from '@/lib/reelo/pay';
 import { useCredits } from '@/lib/reelo/useCredits';
+import {
+  doubleError,
+  submitDouble,
+  uploadDoubleMedia,
+  type DoubleMediaKind,
+} from '@/lib/reelo/double';
+import { invalidateCache } from '@/lib/useApi';
 
 type Stage = 'plan' | 'photo' | 'voice' | 'verify' | 'ready';
 
@@ -97,7 +105,7 @@ export function Onboarding() {
   const [paying, setPaying] = useState(false);
   const [payErr, setPayErr] = useState<string | null>(null);
 
-  const [photo, setPhoto] = useState<{ url: string; dark: boolean } | null>(null);
+  const [photo, setPhoto] = useState<{ url: string; dark: boolean; file: File } | null>(null);
   const camRef = useRef<HTMLInputElement>(null);
   const galRef = useRef<HTMLInputElement>(null);
 
@@ -105,8 +113,10 @@ export function Onboarding() {
   const [recording, setRecording] = useState(false);
   const [voiceDone, setVoiceDone] = useState(false);
   const recorder = useRef<MediaRecorder | null>(null);
+  const voiceBlob = useRef<Blob | null>(null);
 
-  const [selfie, setSelfie] = useState<string | null>(null);
+  const [selfie, setSelfie] = useState<{ url: string; file: File } | null>(null);
+  const [sending, setSending] = useState(false);
   const [consent, setConsent] = useState(false);
   const selfieRef = useRef<HTMLInputElement>(null);
 
@@ -118,6 +128,35 @@ export function Onboarding() {
   useEffect(() => {
     if (hasPlan) setStage((s) => (s === 'plan' ? 'photo' : s));
   }, [hasPlan]);
+
+  /** Upload one piece of the double, then move on. Errors stay on this step. */
+  async function send(kind: DoubleMediaKind, file: Blob | null | undefined, next: () => void) {
+    if (!file) return;
+    setSending(true);
+    try {
+      await uploadDoubleMedia(kind, file);
+      next();
+    } catch (e) {
+      toast(doubleError(e), 'error');
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function finish() {
+    if (!selfie) return;
+    setSending(true);
+    try {
+      await uploadDoubleMedia('selfie', selfie.file);
+      await submitDouble();
+      invalidateCache('/api/double');
+      setStage('ready');
+    } catch (e) {
+      toast(doubleError(e), 'error');
+    } finally {
+      setSending(false);
+    }
+  }
 
   async function pay() {
     setPaying(true);
@@ -146,7 +185,7 @@ export function Onboarding() {
     e.target.value = '';
     if (!f) return;
     const lum = await brightness(f);
-    setPhoto({ url: URL.createObjectURL(f), dark: lum < 60 });
+    setPhoto({ url: URL.createObjectURL(f), dark: lum < 60, file: f });
   }
 
   async function toggleRecord() {
@@ -157,6 +196,10 @@ export function Onboarding() {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const rec = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunks.push(ev.data);
+      };
       rec.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
         setRecording(false);
@@ -167,6 +210,7 @@ export function Onboarding() {
           setRecSecs(0);
           return;
         }
+        voiceBlob.current = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
         setVoiceDone(true);
         setRecSecs(Math.min(secs, VOICE_MAX_S));
       };
@@ -331,8 +375,13 @@ export function Onboarding() {
           <FlowFooter>
             {photo && !photo.dark ? (
               <>
-                <button type="button" className={btnPrimary} onClick={() => setStage('voice')}>
-                  Continuer : ta voix
+                <button
+                  type="button"
+                  className={btnPrimary}
+                  disabled={sending}
+                  onClick={() => void send('photo', photo.file, () => setStage('voice'))}
+                >
+                  {sending ? 'Envoi de ta photo…' : 'Continuer : ta voix'}
                 </button>
                 <button type="button" className={btnGhost} onClick={() => camRef.current?.click()}>
                   Reprendre ma photo
@@ -403,8 +452,13 @@ export function Onboarding() {
           <div className="flex flex-none flex-col items-center gap-3 px-5 pt-2 pb-[34px]">
             {voiceDone && !recording ? (
               <div className="flex w-full flex-col gap-2">
-                <button type="button" className={btnPrimary} onClick={() => setStage('verify')}>
-                  Continuer : vérification
+                <button
+                  type="button"
+                  className={btnPrimary}
+                  disabled={sending}
+                  onClick={() => void send('voice', voiceBlob.current, () => setStage('verify'))}
+                >
+                  {sending ? 'Envoi de ta voix…' : 'Continuer : vérification'}
                 </button>
                 <button type="button" className={btnGhost} onClick={() => void toggleRecord()}>
                   Recommencer
@@ -459,7 +513,7 @@ export function Onboarding() {
             >
               {selfie ? (
                 <video
-                  src={selfie}
+                  src={selfie.url}
                   muted
                   autoPlay
                   loop
@@ -487,7 +541,8 @@ export function Onboarding() {
               className="hidden"
               onChange={(e) => {
                 const f = e.target.files?.[0];
-                if (f) setSelfie(URL.createObjectURL(f));
+                e.target.value = '';
+                if (f) setSelfie({ url: URL.createObjectURL(f), file: f });
               }}
             />
             <button
@@ -512,10 +567,10 @@ export function Onboarding() {
             <button
               type="button"
               className={btnPrimary}
-              disabled={!consent || !selfie}
-              onClick={() => setStage('ready')}
+              disabled={!consent || !selfie || sending}
+              onClick={() => void finish()}
             >
-              Valider et créer mon double
+              {sending ? 'Envoi en cours…' : 'Valider et créer mon double'}
             </button>
           </FlowFooter>
         </>
@@ -531,8 +586,11 @@ export function Onboarding() {
             <h1 className="font-display text-[40px] leading-[.95] font-extrabold tracking-[-0.03em]">
               Ton double
               <br />
-              est prêt !
+              est en route !
             </h1>
+            <p className="text-ink-soft max-w-[300px] text-base leading-[1.45]">
+              On prépare ton visage et ta voix. Tu seras prévenu dès qu’il est prêt.
+            </p>
             <div className="w-[250px]">
               <Thumb
                 tone={1}

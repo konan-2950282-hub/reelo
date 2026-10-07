@@ -47,6 +47,7 @@ model User {
   subscription       Subscription?
   creditBalance      CreditBalance?
   creditTransactions CreditTransaction[]
+  double             Double?
 
   // Multi-tenancy is opt-in per project: by default no resource is org-scoped.
   // Apps that need it (marketplace, B2B SaaS, classifieds) wire owner relations
@@ -385,4 +386,33 @@ model CreditTransaction {
 
   @@index([userId, createdAt])
   @@index([refType, refId])
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Reelo — the user's "double" (face + voice). Media live on Cloudinary as
+// PRIVATE ("authenticated") assets; only short-lived signed URLs leave the
+// server. One double per user; redoing it replaces the media.
+// ─────────────────────────────────────────────────────────────────────────
+
+model Double {
+  id           String    @id @default(cuid())
+  userId       String    @unique
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status       String    @default("DRAFT") // DRAFT | SUBMITTED | READY | FAILED
+  photoId      String? // Cloudinary public_id (image)
+  photoFormat  String?
+  voiceId      String? // Cloudinary public_id (resource_type video = audio)
+  voiceFormat  String?
+  voiceSeconds Float?
+  selfieId     String? // Cloudinary public_id (video)
+  selfieFormat String?
+  consentAt    DateTime?
+  consentText  String?
+  consentIp    String?
+  avatarRef    String? // provider ids, set when cloning is wired (HeyGen / ElevenLabs)
+  voiceRef     String?
+  submittedAt  DateTime?
+  readyAt      DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 }

@@ -2,7 +2,7 @@
 
 // Page 7 — Mon compte (design 7.1 double, 7.2/7.3 marque, 7.4 crédits,
 // 7.5 paramètres). Tab via ?onglet=double|marque|credits|parametres.
-// Logout and password change are real; the rest is demo data.
+// Logout, password change, double, credits and payments are real; the rest is demo data.
 import { useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -18,6 +18,7 @@ import { frDate, useCredits, type CreditSummary } from '@/lib/reelo/useCredits';
 import { PLANS, fcfa, type PaymentRow, type PlanId, type PurchaseItemId } from '@/lib/reelo/offers';
 import { useApi } from '@/lib/useApi';
 import { PaySheet } from './Pay';
+import { deleteDouble, doubleError, type DoubleView } from '@/lib/reelo/double';
 
 type Tab = 'double' | 'marque' | 'credits' | 'parametres';
 const TABS: { k: Tab; l: string }[] = [
@@ -63,13 +64,50 @@ function Locked() {
   );
 }
 
+const DOUBLE_BADGE: Record<
+  Exclude<DoubleView['status'], 'NONE'>,
+  { l: string; cls: string; sub: (d: DoubleView) => string }
+> = {
+  READY: {
+    l: 'Double actif',
+    cls: 'bg-[#E3F5EA] text-[#14703C]',
+    sub: (d) => `Prêt depuis le ${frDate(d.readyAt ?? '', true)} · identité vérifiée`,
+  },
+  SUBMITTED: {
+    l: 'En préparation',
+    cls: 'bg-[#FFF3D6] text-[#8A5A00]',
+    sub: (d) =>
+      `Envoyé le ${frDate(d.submittedAt ?? '', true)} · on te prévient dès qu’il est prêt`,
+  },
+  DRAFT: {
+    l: 'Pas terminé',
+    cls: 'bg-sand text-ink-soft',
+    sub: () => 'Il manque encore une étape pour créer ton double.',
+  },
+  FAILED: {
+    l: 'À refaire',
+    cls: 'bg-fail-soft text-fail-ink',
+    sub: () => 'On n’a pas pu créer ton double. Refais-le avec une photo plus nette.',
+  },
+};
+
+function mmssSec(s: number) {
+  const r = Math.round(s);
+  return `${Math.floor(r / 60)}:${String(r % 60).padStart(2, '0')}`;
+}
+
 function DoubleTab({ name }: { name: string }) {
   const router = useRouter();
   const { toast } = useToast();
   const [confirm, setConfirm] = useState(false);
-  const [active, setActive] = useState(true);
+  const [deleting, setDeleting] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const audio = useRef<HTMLAudioElement>(null);
+  const { data: d, loading, refresh } = useApi<DoubleView>('/api/double', { staleTime: 30_000 });
 
-  if (!active)
+  if (loading && !d) return <p className="text-muted px-1 text-sm">Chargement…</p>;
+
+  if (!d || d.status === 'NONE')
     return (
       <div className="flex flex-col items-center gap-4 rounded-3xl bg-white p-6 text-center">
         <p className="text-ink-soft">Tu n’as pas encore de double.</p>
@@ -79,45 +117,89 @@ function DoubleTab({ name }: { name: string }) {
       </div>
     );
 
+  const badge = DOUBLE_BADGE[d.status];
+
+  async function remove() {
+    setDeleting(true);
+    try {
+      await deleteDouble();
+      setConfirm(false);
+      await refresh();
+      toast('Ton double a été supprimé.');
+    } catch (e) {
+      toast(doubleError(e), 'error');
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  function togglePlay() {
+    const el = audio.current;
+    if (!el) return;
+    if (el.paused) void el.play().catch(() => toast('Impossible de lire l’extrait.', 'error'));
+    else el.pause();
+  }
+
   return (
     <>
       <div className="flex items-center gap-4 rounded-3xl bg-white p-[18px]">
         <div className="w-24 flex-none">
-          <Thumb size="sm" tone={2} who="ta photo" />
+          <Thumb size="sm" tone={2} who="ta photo" src={d.photoUrl} />
         </div>
         <div className="flex flex-col gap-2">
-          <span className="self-start rounded-full bg-[#E3F5EA] px-2.5 py-1 text-xs font-extrabold text-[#14703C]">
-            Double actif
+          <span
+            className={`self-start rounded-full px-2.5 py-1 text-xs font-extrabold ${badge.cls}`}
+          >
+            {badge.l}
           </span>
           <span className="text-lg font-extrabold">{name}</span>
-          <span className="text-muted text-[13px]">Créé le 7 oct. 2026 · identité vérifiée</span>
+          <span className="text-muted text-[13px]">{badge.sub(d)}</span>
         </div>
       </div>
-      <div className="flex items-center gap-3 rounded-[18px] bg-white px-4 py-3.5">
-        <button
-          type="button"
-          aria-label="Écouter"
-          onClick={() => toast('L’extrait arrive avec le vrai clonage de voix.', 'info')}
-          className="bg-brand flex h-11 w-11 flex-none items-center justify-center rounded-full"
-        >
-          <span className="ml-[3px] h-0 w-0 border-y-8 border-l-[13px] border-y-transparent border-l-white" />
-        </button>
-        <div className="flex flex-1 flex-col gap-1.5">
-          <span className="text-sm font-bold">Extrait de ta voix</span>
-          <span className="flex h-[18px] items-center gap-0.5">
-            {MINI_WAVE.map((h, i) => (
-              <span key={i} className="w-[3px] rounded-full bg-[#FFB08F]" style={{ height: h }} />
-            ))}
-          </span>
+      {d.voiceUrl && (
+        <div className="flex items-center gap-3 rounded-[18px] bg-white px-4 py-3.5">
+          <button
+            type="button"
+            aria-label={playing ? 'Pause' : 'Écouter'}
+            onClick={togglePlay}
+            className="bg-brand flex h-11 w-11 flex-none items-center justify-center rounded-full"
+          >
+            {playing ? (
+              <span className="flex gap-1">
+                <span className="h-4 w-1 rounded bg-white" />
+                <span className="h-4 w-1 rounded bg-white" />
+              </span>
+            ) : (
+              <span className="ml-[3px] h-0 w-0 border-y-8 border-l-[13px] border-y-transparent border-l-white" />
+            )}
+          </button>
+          <div className="flex flex-1 flex-col gap-1.5">
+            <span className="text-sm font-bold">Ta voix enregistrée</span>
+            <span className="flex h-[18px] items-center gap-0.5">
+              {MINI_WAVE.map((h, i) => (
+                <span key={i} className="w-[3px] rounded-full bg-[#FFB08F]" style={{ height: h }} />
+              ))}
+            </span>
+          </div>
+          {d.voiceSeconds !== null && (
+            <span className="font-mono text-[13px]">{mmssSec(d.voiceSeconds)}</span>
+          )}
+          <audio
+            ref={audio}
+            src={d.voiceUrl}
+            preload="none"
+            onPlay={() => setPlaying(true)}
+            onPause={() => setPlaying(false)}
+            onEnded={() => setPlaying(false)}
+          />
         </div>
-        <span className="font-mono text-[13px]">0:08</span>
-      </div>
+      )}
       <button
         type="button"
         className={`${btnOutline} mt-2 h-14`}
-        onClick={() => router.push('/double')}
+        onClick={() => router.push(d.status === 'DRAFT' ? '/double?etape=photo' : '/double')}
       >
-        Refaire mon double
+        {d.status === 'DRAFT' ? 'Terminer mon double' : 'Refaire mon double'}
       </button>
       <button
         type="button"
@@ -137,7 +219,7 @@ function DoubleTab({ name }: { name: string }) {
         >
           <div
             className="absolute inset-0 bg-[rgba(26,23,20,.55)]"
-            onClick={() => setConfirm(false)}
+            onClick={() => !deleting && setConfirm(false)}
           />
           <div className="relative flex w-full max-w-[360px] flex-col gap-3 rounded-[28px] bg-white px-6 pt-7 pb-5 text-center">
             <h2 className="font-display text-2xl font-extrabold tracking-[-0.02em]">
@@ -149,17 +231,15 @@ function DoubleTab({ name }: { name: string }) {
             </p>
             <button
               type="button"
-              onClick={() => {
-                setActive(false);
-                setConfirm(false);
-                toast('Ton double a été supprimé.');
-              }}
-              className="bg-fail mt-2 flex h-[54px] items-center justify-center rounded-full text-[17px] font-bold text-white"
+              disabled={deleting}
+              onClick={() => void remove()}
+              className="bg-fail mt-2 flex h-[54px] items-center justify-center rounded-full text-[17px] font-bold text-white disabled:opacity-60"
             >
-              Supprimer
+              {deleting ? 'Suppression…' : 'Supprimer'}
             </button>
             <button
               type="button"
+              disabled={deleting}
               onClick={() => setConfirm(false)}
               className="flex h-[46px] items-center justify-center text-base font-bold"
             >
