@@ -40,13 +40,20 @@ const POLL_MS = 4_000;
 const EXPECTED_S = 90;
 const DARK_LUMA = 70;
 
-/** Average luminance (0–255) of the CENTER of a photo, where the face is. */
-async function faceBrightness(file: File): Promise<number> {
+/**
+ * Average luminance (0–255) of the CENTER of a photo, where the face is.
+ * null when this browser can't open the file (then it can't show it either).
+ */
+async function faceBrightness(file: File): Promise<number | null> {
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();
     img.src = url;
-    await img.decode();
+    try {
+      await img.decode();
+    } catch {
+      return null;
+    }
     const c = document.createElement('canvas');
     c.width = 48;
     c.height = 48;
@@ -151,7 +158,28 @@ export function Trial() {
     e.target.value = '';
     if (!f) return;
     const lum = await faceBrightness(f);
+    if (lum === null) {
+      // e.g. HEIC from an iPhone opened in Chrome: no preview, no light check.
+      toast(
+        'Cette photo ne s’ouvre pas ici. Prends une photo avec l’appareil, ou choisis une photo JPG ou PNG.',
+        'error',
+      );
+      return;
+    }
     setPhoto({ url: URL.createObjectURL(f), dark: lum < DARK_LUMA, file: f });
+  }
+
+  function micError(err: unknown): string {
+    const name = err instanceof DOMException ? err.name : '';
+    if (!navigator.mediaDevices?.getUserMedia || window.self !== window.top) {
+      return 'Ce navigateur ne permet pas d’enregistrer ici. Ouvre la page dans Chrome ou Safari.';
+    }
+    if (name === 'NotAllowedError' || name === 'SecurityError') {
+      return 'Le micro est bloqué. Autorise-le (cadenas à gauche de l’adresse), puis réessaie.';
+    }
+    if (name === 'NotFoundError') return 'Aucun micro trouvé sur cet appareil.';
+    if (name === 'NotReadableError') return 'Le micro est utilisé par une autre application.';
+    return 'Impossible d’ouvrir le micro. Réessaie.';
   }
 
   async function toggleRecord() {
@@ -183,8 +211,8 @@ export function Trial() {
       setRecSecs(0);
       rec.start();
       setRecording(true);
-    } catch {
-      toast('Autorise le micro pour enregistrer ta voix.', 'error');
+    } catch (err) {
+      toast(micError(err), 'error');
     }
   }
 
