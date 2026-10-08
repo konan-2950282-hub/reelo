@@ -18,8 +18,10 @@ const securityHeaders = [
   { key: 'X-Content-Type-Options', value: 'nosniff' },
   { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
   {
+    // Reelo records the user's voice and selfie (double, free trial): allow
+    // camera + mic for our own origin only, never for embedded third parties.
     key: 'Permissions-Policy',
-    value: 'camera=(), microphone=(), geolocation=(), interest-cohort=()',
+    value: 'camera=(self), microphone=(self), geolocation=(), interest-cohort=()',
   },
   { key: 'X-DNS-Prefetch-Control', value: 'off' },
 ];
@@ -30,6 +32,9 @@ const config: NextConfig = {
   // into .next/standalone — required by the Docker runtime image (frontend/Dockerfile).
   // Has no impact on `next dev` / `next start` workflows.
   output: 'standalone',
+  // `next dev` only: let a phone open the dev server through an HTTPS tunnel
+  // (ngrok) — the mic needs HTTPS, and Next blocks unknown dev origins.
+  allowedDevOrigins: ['*.ngrok-free.app', '*.ngrok-free.dev', '*.ngrok.app'],
   async headers() {
     return [
       {
