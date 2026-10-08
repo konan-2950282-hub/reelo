@@ -32,7 +32,8 @@ export const MEDIA_RULES: Record<MediaKind, KindRule> = {
   },
   voice: {
     resourceType: 'video',
-    formats: ['webm', 'ogg', 'opus', 'mp3', 'm4a', 'mp4', 'aac', 'wav'],
+    // Chrome's audio-only webm is reported as "mka" once media_metadata is asked.
+    formats: ['webm', 'mka', 'ogg', 'opus', 'mp3', 'm4a', 'mp4', 'aac', 'wav'],
     maxBytes: 20 * 1024 * 1024,
     // UI asks for 30–60 s; small tolerance for encoder rounding.
     minSeconds: 28,
@@ -47,7 +48,8 @@ export const MEDIA_RULES: Record<MediaKind, KindRule> = {
   },
   clip: {
     resourceType: 'video',
-    formats: ['webm', 'ogg', 'opus', 'mp3', 'm4a', 'mp4', 'aac', 'wav'],
+    // Chrome's audio-only webm is reported as "mka" once media_metadata is asked.
+    formats: ['webm', 'mka', 'ogg', 'opus', 'mp3', 'm4a', 'mp4', 'aac', 'wav'],
     maxBytes: 30 * 1024 * 1024,
     minSeconds: 2,
     // Longest plan is 90 s; the per-plan cap is checked when the video is ordered.
@@ -135,9 +137,18 @@ export async function deleteMedia(kind: MediaKind, publicIds: string[]): Promise
   }
 }
 
-/** Short-lived URL to view/listen to a private asset (HEIC photos come back as JPEG). */
+/**
+ * Short-lived URL to view/listen to a private asset. HEIC photos come back as
+ * JPEG and audio always as MP3 (Cloudinary converts on the fly, checked live):
+ * browsers, HeyGen and ElevenLabs all read MP3, not Chrome's "mka".
+ */
 export function signedMediaUrl(kind: MediaKind, publicId: string, format: string): string {
-  const out = kind === 'photo' && /^hei[cf]$/.test(format) ? 'jpg' : format;
+  const out =
+    kind === 'voice' || kind === 'clip'
+      ? 'mp3'
+      : kind === 'photo' && /^hei[cf]$/.test(format)
+        ? 'jpg'
+        : format;
   return getCloudinary().utils.private_download_url(publicId, out, {
     resource_type: MEDIA_RULES[kind].resourceType,
     type: DELIVERY_TYPE,

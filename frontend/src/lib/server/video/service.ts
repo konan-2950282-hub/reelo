@@ -220,7 +220,7 @@ async function audioFor(
     voiceRef = await deps.eleven.cloneVoice(
       `reelo-${v.userId}`,
       sample,
-      `voice.${double.voiceFormat}`,
+      'voice.mp3', // signedMediaUrl delivers audio as MP3
     );
     await prisma.double.update({ where: { userId: v.userId }, data: { voiceRef } });
   }
