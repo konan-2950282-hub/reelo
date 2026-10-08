@@ -7,7 +7,8 @@ import { getCloudinary } from '@/lib/server/upload/cloudinary-client';
 import type { MediaProblem, SignedUpload } from '@/lib/server/double/media';
 
 const DELIVERY_TYPE = 'authenticated';
-const FORMATS = ['webm', 'ogg', 'opus', 'mp3', 'm4a', 'mp4', 'aac', 'wav'];
+// With media_metadata, Cloudinary reports Chrome's audio-only webm as "mka".
+const FORMATS = ['webm', 'mka', 'ogg', 'opus', 'mp3', 'm4a', 'mp4', 'aac', 'wav'];
 const MAX_BYTES = 5 * 1024 * 1024;
 // The sentence takes ~3–5 s; HeyGen bills every second, so cap it.
 export const VOICE_MIN_S = 1.5;
@@ -43,6 +44,8 @@ export async function inspectVoice(publicId: string): Promise<VoiceCheck> {
     res = (await getCloudinary().api.resource(publicId, {
       resource_type: 'video',
       type: DELIVERY_TYPE,
+      // Without it the Admin API omits `duration` (checked live 2026-10-08).
+      media_metadata: true,
     })) as typeof res;
   } catch {
     return { ok: false, problem: 'NOT_FOUND' };
