@@ -99,6 +99,8 @@ export async function inspectUpload(kind: MediaKind, publicId: string): Promise<
     res = (await cld.api.resource(publicId, {
       resource_type: rule.resourceType,
       type: DELIVERY_TYPE,
+      // Without this the Admin API omits `duration` (checked live 2026-10-08).
+      media_metadata: true,
     })) as typeof res;
   } catch {
     return { ok: false, problem: 'NOT_FOUND' };
