@@ -175,7 +175,7 @@ export function Trial() {
       return 'Ce navigateur ne permet pas d’enregistrer ici. Ouvre la page dans Chrome ou Safari.';
     }
     if (name === 'NotAllowedError' || name === 'SecurityError') {
-      return 'Le micro est bloqué. Autorise-le (cadenas à gauche de l’adresse), puis réessaie.';
+      return 'Le micro est bloqué. Touche l’icône à gauche de l’adresse du site, autorise le micro, puis recharge la page.';
     }
     if (name === 'NotFoundError') return 'Aucun micro trouvé sur cet appareil.';
     if (name === 'NotReadableError') return 'Le micro est utilisé par une autre application.';
